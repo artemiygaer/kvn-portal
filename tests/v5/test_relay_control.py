@@ -1,0 +1,113 @@
+"""Границы управления туннелями через портал и сохранение без потери ревизии."""
+
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from v5.core.contracts import CORE_API_VERSION
+from v5.core.credentials import hash_admin_password
+from v5.core.maintenance import portal_rpc
+from v5.core.maintenance.portal_store import UpdateStoreError
+from v5.core.network.relay_control import DEFAULT_RULES, RelayStore, enrollment, parse_rules
+from v5.core.network.relay_nft import tables
+from v5.core.network.relay_runtime import Runtime
+from v5.core.private_files import write_private
+from v5.portal.app import create_app
+
+ORIGIN = "https://localhost:8443"
+
+
+class RelayControlTests(TestCase):
+    def setUp(self):
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.enrollment = self.root / "enrollment.json"
+        self.store = RelayStore(self.root, self.enrollment)
+        write_private(self.enrollment, json.dumps({"scope": {"interfaces": ["wg0"], "uids": []}, "dns": None, "geo": {},
+            "peers": [{"id": name, "device": f"tun{40 + index}", "probe": f"192.0.2.{index + 2}", "port": 443}
+                      for index, name in enumerate(("b", "g", "d"))]}).encode())
+
+    def test_revision_and_priority(self):
+        before = self.store.status()
+        self.assertFalse(before["settings"]["enabled"])
+        self.assertIn("domain:рф", before["settings"]["rules"])
+        self.assertTrue(self.store.save(rules=DEFAULT_RULES, priority="g,d", enabled=True, revision=before["revision"]))
+        after = self.store.status()
+        self.assertEqual(after["settings"]["priority"], "g, d")
+        with self.assertRaisesRegex(ValueError, "изменились"):
+            self.store.save(rules="", priority="b", enabled=True, revision=before["revision"])
+        with self.assertRaisesRegex(ValueError, "зарегистрированные"):
+            self.store.save(rules="", priority="unknown", enabled=True, revision=after["revision"])
+        write_private(self.root / "relay-observed.json", json.dumps({"checked": int(time.time()), "active": "d",
+            "ready": {"g": False, "d": True}, "revision": after["revision"], "armed": True, "secret": "hidden"}).encode())
+        result = self.store.status()
+        self.assertEqual(result["observed"]["active"], "d")
+        self.assertNotIn("secret", result["observed"])
+        self.assertNotIn("probe", result["peers"][0])
+
+    def test_rule_editor_rejects_arbitrary_specs(self):
+        self.assertEqual(len(parse_rules("block: ip:2001:db8::/32\n" + DEFAULT_RULES)), 2)
+        for raw in ("a: unknown:russia", "exec: ip:192.0.2.0/24", "tunnel: domain:example;drop",
+                    "block: ip:192.0.2.5/24", "a:"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Строка 1"):
+                parse_rules(raw)
+
+    def test_rpc_exact_schema(self):
+        def dispatch(method, params):
+            app = portal_rpc.PortalUpdateApplication(500, Mock())
+            with patch.object(portal_rpc, "RelayStore", return_value=self.store):
+                return app.dispatch({"version": CORE_API_VERSION, "method": method, "params": params}, BytesIO())
+
+        state = dispatch("core.relay_status", {})
+        with self.assertRaisesRegex(UpdateStoreError, "invalid_request"):
+            dispatch("core.relay_save", {"unit": "ssh.service"})
+        self.assertEqual(dispatch("core.relay_save", {"rules": "", "priority": "b", "enabled": True,
+                                                    "revision": state["revision"]}), {"saved": True})
+
+    def test_rejected_rule_change_does_not_stop_previous_failover(self):
+        enrolled = enrollment(self.enrollment)
+        before = self.store.status()
+        self.store.save(rules="", priority="b,g,d", enabled=True, revision=before["revision"])
+        old, policy = self.store.desired(enrolled)
+        previous = self.store.revision(old)
+        runtime = Runtime(self.store, enrolled, nft=Mock(), probe=lambda p: p.id == "g")
+        runtime.applied, runtime.revision = policy, previous
+        runtime.switcher = Mock()
+        runtime.switcher.switch.side_effect = lambda ready: tables(policy, runtime.devices, ready)
+        self.store.save(rules=DEFAULT_RULES, priority="d", enabled=True, revision=previous)
+        with self.assertLogs("v5.core.network.relay_runtime", level="WARNING"):
+            self.assertFalse(runtime.tick())
+        status = self.store.status()["observed"]
+        self.assertTrue(status["error"])
+        self.assertEqual((status["revision"], status["active"]), (previous, "g"))
+
+    def test_portal_requires_session_origin_csrf_confirmation_and_password(self):
+        result = self.store.status()
+        backend, rpc = Mock(), Mock()
+        rpc.relay_status.side_effect = self.store.status
+        rpc.relay_save.side_effect = self.store.save
+        password = "panel-test-password"
+        app = create_app({"session_key": "relay-test", "allowed_hosts": ["localhost:8443"],
+                          "password_hash": hash_admin_password(password)},
+                         client=backend, core_update_client=rpc)
+        browser = app.test_client()
+        route = "/network/relay"
+        self.assertEqual(browser.get(route, base_url=ORIGIN).status_code, 303)
+        with browser.session_transaction(base_url=ORIGIN) as values:
+            values.update(admin=True, csrf="fixture")
+        self.assertIn("Туннели и правила".encode(), browser.get(route, base_url=ORIGIN).data)
+        form = {"csrf": "fixture", "admin_password": password, "confirm": "yes", "rules": DEFAULT_RULES,
+                "priority": "d,g", "enabled": "yes", "revision": result["revision"]}
+        headers = {"Origin": ORIGIN}
+        self.assertEqual(browser.post(route, base_url=ORIGIN, data=form).status_code, 403)
+        self.assertEqual(browser.post(route, base_url=ORIGIN, headers=headers, data={**form, "csrf": "wrong"}).status_code, 403)
+        self.assertEqual(browser.post(route, base_url=ORIGIN, headers=headers, data={**form, "confirm": "no"}).status_code, 400)
+        browser.post(route, base_url=ORIGIN, headers=headers, data={**form, "admin_password": "wrong"})
+        rpc.relay_save.assert_not_called()
+        self.assertEqual(browser.post(route, base_url=ORIGIN, headers=headers, data=form).status_code, 303)
+        self.assertEqual(self.store.status()["settings"]["priority"], "d, g")

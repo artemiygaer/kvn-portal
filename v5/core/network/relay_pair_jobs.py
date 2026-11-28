@@ -1,0 +1,175 @@
+"""Очередь мастера: отдельный ограниченный systemd worker, без ключей в RPC."""
+
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+import logging
+from pathlib import Path
+import subprocess
+import time
+
+from v5.core.private_files import private_directory, read_private, write_private
+
+from .relay_control import PROVISION
+from .relay_pair_setup import LocalSetup, make_key
+from .relay_pairing import (PEER_ID, TTL, fingerprint, invitation, ipv4, parse_invitation,
+                            parse_response, port, response, wire)
+
+_JOB = "portal-relay-pair"
+_LOG = logging.getLogger(__name__)
+_SCHEMAS = {"offer": {"peer", "source", "target", "port"}, "accept": {"ticket", "pin", "listen", "forward"},
+            "connect": {"peer", "ticket", "pin", "scope"}}
+
+
+def validated(action, params):
+    if not isinstance(action, str) or action not in _SCHEMAS or type(params) is not dict or params.keys() != _SCHEMAS[action]:
+        raise ValueError("Некорректное действие мастера")
+    if any(not isinstance(value, str) or len(value) > (1400 if key == "ticket" else 96) for key, value in params.items()):
+        raise ValueError("Параметры мастера превышают лимит")
+    if "peer" in params and not PEER_ID.fullmatch(params["peer"]):
+        raise ValueError("Неверное имя узла")
+    if action == "offer":
+        ipv4(params["source"])
+        ipv4(params["target"])
+        if not 1 <= len(params["port"]) <= 5 or not params["port"].isascii() or not params["port"].isdigit():
+            raise ValueError("Неверный TCP-порт")
+        port(int(params["port"]))
+    elif action == "accept":
+        parse_invitation(params["ticket"], params["pin"])
+        if params["listen"]:
+            ipv4(params["listen"])
+        if params["forward"] not in ("yes", "no"):
+            raise ValueError("Неверный режим пересылки")
+    elif params["scope"] not in ("", "wg0", "awg0", "wg0,awg0"):
+        raise ValueError("Неверный клиентский интерфейс")
+    return params
+
+
+class PairJobs:
+    def __init__(self, root=None, *, local=None, key=make_key, clock=time.time):
+        self.root = root if root is not None else PROVISION / "relay-pairing"
+        self.local = local if local is not None else LocalSetup()
+        self.key, self.clock = key, clock
+
+    def _read(self, name, default=None, limit=32768):
+        try:
+            return json.loads(read_private(self.root / name, limit))
+        except FileNotFoundError:
+            return default
+
+    def _write(self, name, row):
+        write_private(self.root / name, wire(row).encode("ascii"))
+
+    @contextmanager
+    def locked(self, *, blocking=False):
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        private_directory(self.root)
+        fd = os.open(self.root / "lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
+        with os.fdopen(fd, "rb") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            yield
+
+    def status(self):
+        job = self._read("request.json")
+        result = self._read("last.json", {})
+        if job and self.clock() - job["created"] < 200:
+            return {"phase": "pending"}
+        if job:
+            return {"phase": "failed", "error": "timeout"}
+        return result
+
+    def enqueue(self, action, params, *, launch):
+        validated(action, params)
+        with self.locked():
+            previous = self._read("request.json")
+            if previous and self.clock() - previous["created"] < 200:
+                raise ValueError("Другая операция уже выполняется")
+            self._write("request.json", {"action": action, "params": params, "created": int(self.clock())})
+            try:
+                launch()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                (self.root / "request.json").unlink(missing_ok=True)
+                raise
+        return {"queued": True}
+
+    def perform(self, action, params):
+        validated(action, params)
+        state = self._read("pairs.json", {"drafts": {}, "accepted": {}})
+        drafts, accepted = state["drafts"], state["accepted"]
+        if action == "offer":
+            peer = params["peer"]
+            item = drafts.get(peer)
+            if (item is not None and item.get("connected") is True) or item is None and len(drafts) >= 8:
+                raise ValueError("Имя занято или нет свободных выходов")
+            path = self.root / ("client-" + peer)
+            public = self.key(path)
+            offer = invitation(public, params["source"], params["target"], int(params["port"]), clock=self.clock)
+            drafts[peer] = {"offer": offer, "connected": False}
+            result = {"kind": "offer", "peer": peer, "ticket": wire(offer), "pin": fingerprint(public)}
+        elif action == "accept":
+            offer = parse_invitation(params["ticket"], params["pin"], clock=self.clock)
+            if offer["id"] in accepted:
+                reply = accepted[offer["id"]]
+                if reply != response(offer, reply["key"], reply["tun"]):
+                    raise ValueError("Приглашение уже было принято")
+            else:
+                if len(accepted) >= 8:
+                    raise ValueError("Нет свободных входов")
+                public, tun = self.local.receive(offer, listen=params["listen"], forward=params["forward"] == "yes")
+                reply = response(offer, public, tun)
+                accepted[offer["id"]] = reply
+            result = {"kind": "answer", "ticket": wire(reply), "pin": fingerprint(reply["key"])}
+        else:
+            peer = params["peer"]
+            item = drafts.get(peer)
+            if item is None or item["connected"] or self.clock() - item["offer"]["created"] >= TTL:
+                raise ValueError("Нет действующего приглашения")
+            reply = parse_response(params["ticket"], params["pin"], item["offer"], clock=self.clock)
+            connection = self.local.connect(peer, item["offer"], reply, self.root / ("client-" + peer), params["scope"])
+            drafts[peer]["connected"] = True
+            result = {"kind": "connected", **connection}
+        self._write("pairs.json", state)
+        return result
+
+    def worker(self):
+        with self.locked(blocking=True):
+            job = self._read("request.json")
+        if not job or self.clock() - job["created"] >= 200:
+            return
+        try:
+            result = {"phase": "ready", **self.perform(job["action"], job["params"])}
+        except FileNotFoundError as exc:
+            _LOG.warning("Мастер %s: отсутствует необходимый локальный файл (%s)", job["action"], type(exc).__name__)
+            result = {"phase": "failed", "error": "missing"}
+        except subprocess.CalledProcessError as exc:
+            _LOG.warning("Мастер %s: команда %s закончилась с кодом %s", job["action"], Path(exc.cmd[0]).name, exc.returncode)
+            result = {"phase": "failed", "error": "system"}
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            _LOG.warning("Мастер %s: операция отклонена (%s)", job["action"], type(exc).__name__)
+            result = {"phase": "failed", "error": "rejected"}
+        with self.locked(blocking=True):
+            self._write("last.json", result)
+            (self.root / "request.json").unlink(missing_ok=True)
+
+
+def schedule():
+    if Path("/usr/local/lib/.kvn-v5-core/pending").exists():
+        raise ValueError("Сначала завершите обновление портала")
+    options = ("UMask=0077", "ProtectSystem=strict", "ReadWritePaths=/etc /var/lib", "ReadOnlyPaths=/etc/ssh", "ProtectHome=yes",
+               "ProtectKernelModules=yes", "ProtectControlGroups=yes", "NoNewPrivileges=yes", "PrivateTmp=yes",
+               "InaccessiblePaths=-/run/docker.sock -/run/containerd/containerd.sock", "RuntimeMaxSec=180s",
+               "StateDirectory=kvn-v5/provision", "StateDirectoryMode=0700", "MemoryMax=128M",
+               "CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE",
+               "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK")
+    command = ("/usr/bin/systemd-run", "--quiet", "--no-block", "--collect", f"--unit={_JOB}",
+               "--working-directory=/usr/local/lib/kvn-v5", *(part for item in options for part in ("-p", item)),
+               "/usr/bin/python3", "-B", "-m", "v5.core.network.relay_pair_jobs")
+    subprocess.run(command, check=True, timeout=7, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        raise SystemExit(2)
+    PairJobs().worker()

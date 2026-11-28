@@ -5,7 +5,7 @@
 дополнительных модулей и Docker нет. Нужные модули устанавливаются, включаются
 и отключаются через панель; конфигурация при отключении сохраняется.
 
-Актуальный выпуск: [**v5.0.9**](https://github.com/artemiygaer/kvn-portal/releases/tag/v5.0.9). Версия v5 устанавливается начисто и не
+Актуальный выпуск: [**v5.0.10**](https://github.com/artemiygaer/kvn-portal/releases/tag/v5.0.10). Версия v5 устанавливается начисто и не
 обновляет существующую установку v4.2. Перенос пользователей между порталами v5
 выполняется через экспорт и импорт `.kvn`.
 
@@ -25,8 +25,8 @@
   work=$(mktemp -d)
   cd "$work"
   curl --disable -fL --proto '=https' --proto-redir '=https' -o portal-v5-installer.tar.gz \
-    https://github.com/artemiygaer/kvn-portal/releases/download/v5.0.9/portal-v5-installer.tar.gz
-  echo '02ac4475585906ad4bd605fc4acf6e693f509fe207b838523fe674e71cbb9297  portal-v5-installer.tar.gz' | sha256sum -c -
+    https://github.com/artemiygaer/kvn-portal/releases/download/v5.0.10/portal-v5-installer.tar.gz
+  echo '86fc917c395fd5b82f79ac2535c1f9aa4680a924d37c2b96193d0ec11c1f7866  portal-v5-installer.tar.gz' | sha256sum -c -
   tar -xzf portal-v5-installer.tar.gz --no-same-owner --no-same-permissions
   bash v5/install/install.sh
 )
@@ -51,6 +51,8 @@
 - [Let’s Encrypt или ZeroSSL](v5/core/tls/README.md#подключить-zerossl) для каждого DNS-имени. Для IP — Let’s Encrypt.
 - Управление модулями Xray, WireGuard, AmneziaWG, Hysteria2, Telemt и MTG;
   установка модуля сама по себе не включает сервис и не открывает его порты.
+- [Мастер SSH TUN и правила выхода](v5/core/network/relay.md): обмен открытыми
+  ключами между панелями, приоритеты узлов и системная маршрутизация выбранных клиентов.
 - Перенос пользователей между порталами v5 через зашифрованный `.kvn`. Интерактивная root-консоль и
   сбор истории по умолчанию выключены.
 

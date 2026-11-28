@@ -1,0 +1,132 @@
+"""Формат геобаз и подтверждённые DNS-ответы клиентских правил."""
+
+from hashlib import sha256
+from importlib.util import find_spec
+from ipaddress import ip_address
+import multiprocessing
+import socket
+import unittest
+
+from v5.core.network.geodata import GeoDataError, load_ips, load_sites
+from v5.core.network.relay_dns import DNSBook, ManagedDNS, serve_dns
+from v5.core.network.relay_policy import A, ExitGroup, Policy, Rule
+
+
+def field(tag, value):
+    if isinstance(value, int):
+        return bytes([tag * 8, value])
+    assert len(value) < 128
+    return bytes([tag * 8 + 2, len(value)]) + value
+
+
+def dat(tag, *rows):
+    return field(1, field(1, tag.encode()) + b"".join(field(2, row) for row in rows))
+
+
+class GeoDataTests(unittest.TestCase):
+    def test_parse_cidrs_and_selected_geosite(self):
+        raw = dat("RU", field(1, ip_address("192.0.2.0").packed) + field(2, 24),
+                  field(1, ip_address("2001:db8::").packed) + field(2, 32))
+        self.assertEqual(load_ips(raw, frozenset({"ru"}), sha256(raw).hexdigest())["ru"],
+                         ("192.0.2.0/24", "2001:db8::/32"))
+        data = dat("CATEGORY-RU", field(1, 2) + field(2, b"example.com"),
+                   field(1, 3) + field(2, b"api.example.net"), field(2, b"marker"))
+        group = load_sites(data, frozenset({"category-ru"}), sha256(data).hexdigest())["category-ru"]
+        self.assertTrue(group.matches("sub.example.com"))
+        self.assertTrue(group.matches("api.example.net"))
+        self.assertTrue(group.matches("a-marker.example"))
+        self.assertFalse(group.matches("notexample.com"))
+        self.assertFalse(group.matches("sub.api.example.net"))
+
+    def test_fail_before_publish_on_missing_or_corrupt_data(self):
+        raw = dat("RU", field(1, ip_address("192.0.2.0").packed) + field(2, 24))
+        for data, tag, digest in ((raw, "ru", "0" * 64), (raw, "none", sha256(raw).hexdigest()),
+                                  (raw[:-1], "ru", sha256(raw[:-1]).hexdigest())):
+            with self.assertRaises(GeoDataError):
+                load_ips(data, frozenset({tag}), digest)
+
+
+@unittest.skipUnless(find_spec("dns"), "требуется python3-dnspython")
+class DNSRelayTests(unittest.TestCase):
+    def setUp(self):
+        raw = dat("category-ru", field(1, 2) + field(2, b"selected.org"))
+        sites = load_sites(raw, frozenset({"category-ru"}), sha256(raw).hexdigest())
+        policy = Policy((Rule(A, suffixes=("ru", "рф"), geosite=("category-ru",)),),
+                        (ExitGroup("out", ("b",)),), "out")
+        self.commands = []
+        self.book = DNSBook(policy, sites, self.commands.append, clock=lambda: 100.0)
+
+    def test_scoped_dns_records_domain_idna_and_geosite(self):
+        import dns.message
+        import dns.rrset
+
+        def upstream(q):
+            response = dns.message.make_response(q)
+            name = q.question[0].name
+            v6 = q.question[0].rdtype == 28
+            response.answer.append(dns.rrset.from_text(name, 3600, "IN", "CNAME", "destination.example."))
+            response.answer.append(dns.rrset.from_text("destination.example.", 2000, "IN",
+                                                       "AAAA" if v6 else "A", "2001:db8::4" if v6 else "192.0.2.4"))
+            response.additional.append(dns.rrset.from_text("ignored.example.", 300, "IN", "A", "198.51.100.9"))
+            return dns.message.from_wire(response.to_wire())
+
+        handler = ManagedDNS(self.book, "127.0.0.1", ("10.20.0.0/24",), resolver=upstream)
+        for name, record in (("example.ru", "A"), ("пример.рф", "AAAA"), ("api.selected.org", "A")):
+            wire = dns.message.make_query(name, record).to_wire()
+            self.assertIsNone(handler.answer(wire, "192.0.2.2"))
+            answer = dns.message.from_wire(handler.answer(wire, "10.20.0.7"))
+            self.assertEqual(answer.answer[-1].ttl, 900)
+        rendered = b"".join(self.commands)
+        self.assertIn(b"dns_0_4 { 192.0.2.4 timeout 900s }", rendered)
+        self.assertIn(b"dns_0_6 { 2001:db8::4 timeout 900s }", rendered)
+        self.assertNotIn(b"198.51.100.9", rendered)
+
+    def test_no_unclassified_answer_after_kernel_failure(self):
+        import dns.message
+        import dns.rcode
+        import dns.rrset
+
+        def fail(_):
+            raise OSError("недоступен nftables")
+
+        def upstream(q):
+            response = dns.message.make_response(q)
+            response.answer.append(dns.rrset.from_text("example.ru.", 60, "IN", "A", "192.0.2.5"))
+            return dns.message.from_wire(response.to_wire())
+
+        self.book.publish = fail
+        handler = ManagedDNS(self.book, "127.0.0.1", ("127.0.0.0/8",), resolver=upstream)
+        query = dns.message.make_query("example.ru", "A")
+        response = dns.message.from_wire(handler.answer(query.to_wire(), "127.0.0.2"))
+        self.assertEqual(response.rcode(), dns.rcode.SERVFAIL)
+        self.assertEqual(self.book.learned, {})
+
+    def test_real_udp_and_tcp_listener(self):
+        import dns.message
+        import dns.query
+        import dns.rrset
+
+        def upstream(query):
+            answer = dns.message.make_response(query)
+            answer.answer.append(dns.rrset.from_text(query.question[0].name, 17, "IN", "A", "192.0.2.7"))
+            return dns.message.from_wire(answer.to_wire())
+
+        handler = ManagedDNS(self.book, "127.0.0.53", ("127.0.0.0/8",), resolver=upstream)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        context = multiprocessing.get_context("fork")
+        ready = context.Event()
+        service = context.Process(target=serve_dns, args=(handler,), kwargs={"listen": "127.0.0.1", "port": port,
+                                                                            "ready": ready.set})
+        service.start()
+        try:
+            self.assertTrue(ready.wait(timeout=4))
+            query = dns.message.make_query("пример.рф", "A")
+            for send in (dns.query.udp, dns.query.tcp):
+                reply = send(query, "127.0.0.1", port=port, timeout=4)
+                self.assertEqual(reply.answer[0][0].address, "192.0.2.7")
+                self.assertEqual(reply.answer[0].ttl, 17)
+        finally:
+            service.terminate()
+            service.join(timeout=5)

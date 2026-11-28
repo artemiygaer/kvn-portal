@@ -30,10 +30,11 @@
             <a href="{{ url_for('tls_settings') }}"{% if view == 'tls_settings' %} aria-current="page"{% endif %}>Сертификаты HTTPS<small>Выпуск, импорт и продление</small></a>
           </div>
         </details>
-        <details name="portal-navigation" class="nav-group{% if view in ('modules_page', 'module_action') or view.startswith('site_') %} is-current{% endif %}">
+        <details name="portal-navigation" class="nav-group{% if view in ('modules_page', 'module_action') or view.startswith(('site_', 'relay_')) %} is-current{% endif %}">
           <summary class="nav-button">Сервисы</summary>
           <div class="nav-panel">
             <a href="{{ url_for('modules_page') }}"{% if view in ('modules_page', 'module_action') %} aria-current="page"{% endif %}>Модули VPN<small>Каталог и управление сервисами</small></a>
+            <a href="{{ url_for('relay_page') }}"{% if view.startswith('relay_') %} aria-current="page"{% endif %}>Туннели и правила<small>Системная маршрутизация клиентов</small></a>
             <a href="{{ url_for('site_settings') }}"{% if view.startswith('site_') %} aria-current="page"{% endif %}>Публичная страница<small>Что видят посетители по HTTP/HTTPS</small></a>
           </div>
         </details>

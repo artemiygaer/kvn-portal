@@ -136,6 +136,18 @@ class PackageClient(HostClient):
 
 
 class CoreUpdateClient(HostClient):
+    def relay_pair_status(self) -> dict:
+        return self._request("core.relay_pair_status", {}, timeout=8)
+
+    def relay_pair_start(self, action, params) -> dict:
+        return self._request("core.relay_pair_start", {"action": action, "params": params}, timeout=9)
+
+    def relay_status(self) -> dict:
+        return self._request("core.relay_status", {}, timeout=8)
+
+    def relay_save(self, **params) -> dict:
+        return self._request("core.relay_save", params, timeout=10)
+
     def shell_control(self, action: str) -> dict:
         return self._request("core.shell_control", {"action": action, "confirm": "yes"}, timeout=8)
 

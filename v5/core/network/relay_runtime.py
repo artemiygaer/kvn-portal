@@ -1,0 +1,217 @@
+"""Опциональная системная служба управления заранее зарегистрированной сетью."""
+
+from concurrent.futures import ThreadPoolExecutor
+from importlib.util import find_spec
+from ipaddress import ip_address
+import json
+import logging
+import os
+import socket
+import subprocess
+from threading import Event, RLock, Thread
+import time
+
+from v5.core.private_files import read_private, write_private
+
+from .geodata import MAX_DATA, load_ips, load_sites
+from .relay_control import RelayStore, enrollment
+from .relay_dns import DNSBook, ManagedDNS, serve_dns
+from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, tables
+from .relay_switch import KernelSwitch
+
+_LOG = logging.getLogger(__name__)
+
+
+def command(args, *, check=True):
+    return subprocess.run(args, check=check, timeout=12, stdin=subprocess.DEVNULL, capture_output=True,
+                          env={"LC_ALL": "C"})
+
+
+def check_path(peer):
+    """Сокет привязан к TUN: доступность через обычный шлюз не считается успехом."""
+    address = ip_address(peer.probe)
+    try:
+        if not peer.port:
+            return command(("/usr/bin/ping", "-n", "-I", peer.device, "-c", "1", "-W", "1", str(address)),
+                           check=False).returncode == 0
+        with socket.socket(socket.AF_INET if address.version == 4 else socket.AF_INET6, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1.0)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, peer.device.encode("ascii") + b"\0")
+            sock.connect((str(address), peer.port))
+            return True
+    except OSError:
+        return False
+
+
+def reserve(table, family, known_devices, *, run=command):
+    args = ("/usr/sbin/ip", f"-{family}", "-j")
+    rows = json.loads(run((*args, "rule", "show")).stdout)
+    involved = [row for row in rows if row.get("priority") == table.preference
+                or str(row.get("table")) == str(table.table_id)]
+    if involved and (len(involved) != 1 or involved[0].get("priority") != table.preference
+                     or str(involved[0].get("table")) != str(table.table_id)
+                     or involved[0].get("src") != "all" or involved[0].get("fwmark") != table.mark
+                     or involved[0].get("fwmask") != MARK_MASK):
+        raise ValueError("Таблица выхода или приоритет заняты")
+    cached = run((*args, "route", "show", "table", str(table.table_id)), check=False)
+    if cached.returncode and (involved or b"FIB table does not exist" not in cached.stderr):
+        raise ValueError("Не удалось проверить таблицу выхода")
+    current = json.loads(cached.stdout) if not cached.returncode else []
+    if (current and not involved or any(
+            row.get("dst") != "default" or row.get("metric") not in (10, 32767)
+            or row.get("type") != "unreachable" and row.get("dev") not in known_devices for row in current)):
+        raise ValueError("Обнаружен чужой маршрут в таблице выхода")
+    unreachable, rule = table.seed(family)
+    run(unreachable)
+    if not involved:
+        run(rule)
+
+
+class Runtime:
+    def __init__(self, store, enrolled, *, run=command, probe=check_path, nft=None):
+        self.store, self.enrolled, self.run, self.probe = store, enrolled, run, probe
+        self.nft = nft if nft is not None else ClientNftables()
+        self.lock = RLock()
+        self.revision = self.switcher = self.book = self.applied = None
+        self.dns_ready = Event()
+        self.dns_thread = None
+        self.devices = {peer.id: peer.device for peer in enrolled.peers}
+        self.last_snapshot = None
+        self.last_heartbeat = -30.0
+
+    def _observe(self, revision, ready, active, error=None):
+        doc = {"checked": int(time.time()), "active": active, "ready": ready, "revision": revision,
+               "armed": self.switcher is not None, "error": error}
+        fingerprint = {key: value for key, value in doc.items() if key != "checked"}
+        now = time.monotonic()
+        if fingerprint == self.last_snapshot and now < self.last_heartbeat + 30:
+            return
+        write_private(self.store.root / "relay-observed.json", json.dumps(doc).encode("ascii"))
+        self.last_snapshot, self.last_heartbeat = fingerprint, now
+
+    def observe(self, name, addresses, ttl):
+        with self.lock:
+            return self.book.observe(name, addresses, ttl) if self.book else ttl
+
+    def start_dns(self):
+        values = self.enrolled.dns
+        if values is None or self.dns_thread is not None:
+            return
+        if set(values) != {"listen", "port", "upstream", "sources"} or type(values["sources"]) is not list:
+            raise ValueError("Некорректные настройки управляемого DNS")
+        if find_spec("dns") is None:
+            raise ValueError("Для управляемого DNS нужен python3-dnspython")
+        resolver = ManagedDNS(self, values["upstream"], tuple(values["sources"]))
+
+        def bind():
+            try:
+                serve_dns(resolver, listen=values["listen"], port=values["port"], ready=self.dns_ready.set)
+            except (OSError, ValueError):
+                _LOG.error("Не удалось запустить закрытый DNS")
+            finally:
+                self.dns_ready.clear()
+
+        self.dns_thread = Thread(target=bind, daemon=True, name="portal-relay-dns")
+        self.dns_thread.start()
+
+    def data(self, policy, kind, parser):
+        keys = frozenset(key for rule in policy.rules if rule.enabled for key in getattr(rule, kind))
+        if not keys:
+            return {}
+        if kind not in self.enrolled.geo:
+            raise ValueError("Не установлена геобаза")
+        return parser(read_private(self.store.config.parent / (kind + ".dat"), MAX_DATA), keys,
+                      self.enrolled.geo[kind]["sha256"])
+
+    def apply(self, state, policy, revision):
+        with self.lock:
+            if state["enabled"]:
+                if any(rule.suffixes or rule.geosite for rule in policy.rules if rule.enabled) and not self.dns_ready.is_set():
+                    raise ValueError("Служба DNS не активна")
+                if self.switcher is not None and self.applied.rules == policy.rules:
+                    plan = self.switcher.compiled
+                else:
+                    ips = self.data(policy, "geoip", load_ips)
+                    sites = self.data(policy, "geosite", load_sites)
+                    blocked = tables(policy, self.devices, {})
+                    plan = compile_policy(policy, self.enrolled.scope, blocked, ips)
+                    self.nft.apply_compiled(plan, check_only=True)
+                    for route in blocked:
+                        for family in (4, 6):
+                            reserve(route, family, self.devices.values(), run=self.run)
+                            self.run(route.select(family))
+                    self.nft.apply_compiled(plan)
+                    self.book = DNSBook(policy, sites, self.nft.update_egress)
+                self.switcher = KernelSwitch(policy, self.devices, plan, nft=self.nft, ip=self.run)
+            else:
+                self.nft.apply_compiled(empty_policy())
+                self.switcher = self.book = None
+            selected = set(state["priority"].replace(",", " ").split())
+            for peer in self.enrolled.peers:
+                self.run(("/usr/bin/systemctl", "--no-block", "start" if peer.id in selected else "stop", peer.unit),
+                         check=False)
+            self.revision, self.applied = revision, policy
+
+    def tick(self):
+        enrolled = enrollment(self.store.config)
+        if enrolled is not None and enrolled != self.enrolled:
+            self.enrolled = enrolled
+            self.devices = {peer.id: peer.device for peer in enrolled.peers}
+            self.revision = None
+        state, policy = self.store.desired(self.enrolled)
+        revision = self.store.revision(state)
+        error = None
+        if self.revision != revision:
+            try:
+                self.apply(state, policy, revision)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                error = "apply_failed"
+                _LOG.warning("Новые настройки не применены")
+        if self.switcher is None:
+            names = set(state["priority"].replace(",", " ").split())
+            ready = {peer.id: self.probe(peer) for peer in self.enrolled.peers if peer.id in names}
+            self._observe(self.revision, ready, None, error)
+            return error is None
+        selected = set(self.applied.groups[0].peers)
+        peers = tuple(peer for peer in self.enrolled.peers if peer.id in selected)
+        with ThreadPoolExecutor(max_workers=min(len(peers), 8)) as workers:
+            ready = dict(zip((peer.id for peer in peers), workers.map(self.probe, peers)))
+        with self.lock:
+            route = self.switcher.switch(ready)[0]
+        active = next((peer.id for peer in peers if peer.device == route.device), None)
+        self._observe(self.revision, ready, active, error)
+        return error is None
+
+
+def notify_ready():
+    target = os.environ.get("NOTIFY_SOCKET")
+    if target:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+            notify.connect("\0" + target[1:] if target.startswith("@") else target)
+            notify.sendall(b"READY=1")
+
+
+def main():
+    if os.geteuid() != 0:
+        raise SystemExit("Служба маршрутизации требует системных привилегий")
+    store = RelayStore()
+    cfg = enrollment(store.config)
+    if cfg is None:
+        raise SystemExit("Маршрутизация не зарегистрирована")
+    runtime = Runtime(store, cfg)
+    runtime.start_dns()
+    notified = False
+    while True:
+        try:
+            if runtime.tick() and not notified:
+                notify_ready()
+                notified = True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # Фактическое состояние не выдаётся как новое успешное после ошибки.
+            runtime._observe(runtime.revision, {}, None, "apply_failed")
+            _LOG.warning("Политика выхода не подтверждена")
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block title %}Мастер SSH TUN{% endblock %}
+{% macro approval(csrf) %}
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Пароль администратора <input type="password" name="admin_password" autocomplete="current-password" required></label>
+  <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю действие</label>
+{% endmacro %}
+{% block body %}
+<div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Настройка SSH TUN</h1>
+<p>Обменяйтесь кодами между двумя панелями. Коды содержат только открытые ключи. Сверяйте отпечатки в панелях, куда вошли самостоятельно.</p></div>
+<a class="button secondary" href="{{ url_for('relay_page') }}">К туннелям и правилам</a></div>
+{% for category,message in get_flashed_messages(with_categories=true) %}<p role="status" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ message }}</p>{% endfor %}
+{% if pairing is none %}<p class="alert">Мастер недоступен. Проверьте связь со службой обслуживания.</p>
+{% else %}
+<section class="panel">
+ <div class="section-heading"><h2>Состояние обмена</h2><a class="button secondary" href="{{ url_for('relay_pair_page') }}">Обновить состояние</a></div>
+ {% if pairing.phase == 'pending' %}<p role="status">Операция выполняется.</p>
+ {% elif pairing.phase == 'failed' %}<p class="alert" role="alert">Операция не подтверждена. Проверьте зависимости, адреса, свободный порт и журнал <code>portal-relay-pair.service</code>.</p>
+ {% elif pairing.kind == 'offer' or pairing.kind == 'answer' %}
+ <p>{{ 'Приглашение готово: перенесите его на B. Действует один час.' if pairing.kind == 'offer' else 'Ответ готов: перенесите его на A.' }}</p>
+ <label>Код обмена <textarea rows="4" readonly spellcheck="false">{{ pairing.ticket }}</textarea></label>
+ <label>Отпечаток SHA-256 <input readonly value="{{ pairing.pin }}"></label>
+ {% elif pairing.kind == 'connected' %}<p role="status">Туннель <code>{{ pairing.id }}</code> зарегистрирован на {{ pairing.interface }}. Доступность показана в списке туннелей.{% if not pairing.policy %} Служба маршрутизации пока не запущена.{% endif %}</p>
+ {% else %}<p>Выберите роль этого портала.</p>{% endif %}
+</section>
+{% if pairing.phase != 'pending' %}
+<section class="panel"><h2>1. На A: создать приглашение</h2>
+ <form method="post" action="{{ url_for('relay_pair_action', action='offer') }}">
+  <label>Имя выхода <input name="peer" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" placeholder="b" required></label>
+  <label>Исходящий IPv4 A, видимый на B <input name="source" maxlength="15" required></label>
+  <label>IPv4 B <input name="target" maxlength="15" required></label>
+  <label>Отдельный TCP-порт на B <input type="number" name="port" value="28222" min="1024" max="65535" required></label>
+  {{ approval(csrf) }}<button>Создать приглашение</button>
+ </form>
+</section>
+<section class="panel"><h2>2. На B: принять приглашение</h2>
+ <form method="post" action="{{ url_for('relay_pair_action', action='accept') }}">
+  <label>Приглашение с A <textarea rows="3" name="ticket" maxlength="1400" required></textarea></label>
+  <label>Отпечаток из панели A <input name="pin" maxlength="64" required></label>
+  <label>Локальный IPv4 B (пусто — IPv4 из приглашения) <input name="listen" maxlength="15"></label>
+  <label><input type="checkbox" name="forward" value="yes"> Разрешить IPv4-пересылку, если она выключена</label>
+  <p>Пересылка — системная настройка для выхода в интернет. Правила существующего firewall не заменяются. Откройте TCP-порт на B только для A.</p>
+  {{ approval(csrf) }}<button>Принять и получить ответ</button>
+ </form>
+</section>
+<section class="panel"><h2>3. На A: подключить выход</h2>
+ <form method="post" action="{{ url_for('relay_pair_action', action='connect') }}">
+  <label>Имя выхода из шага 1 <input name="peer" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" required></label>
+  <label>Ответ с B <textarea rows="3" name="ticket" maxlength="1400" required></textarea></label>
+  <label>Отпечаток из панели B <input name="pin" maxlength="64" required></label>
+  <label>Клиентский вход для новой политики <select name="scope"><option value="">Не менять</option><option value="wg0">WireGuard</option><option value="awg0">AmneziaWG</option><option value="wg0,awg0">WireGuard и AmneziaWG</option></select></label>
+  <p>Настройка связи не включает маршрутизацию пользователей. Включите её отдельно в разделе правил.</p>
+  {{ approval(csrf) }}<button>Зарегистрировать выход</button>
+ </form>
+</section>
+{% endif %}{% endif %}
+{% endblock %}

@@ -1,0 +1,183 @@
+"""Закрытая конфигурация маршрутизации и безопасное представление для портала."""
+
+from dataclasses import dataclass
+import fcntl
+from hashlib import sha256
+from ipaddress import ip_address
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from v5.core.private_files import private_directory, read_private, write_private
+
+from .relay_nft import ClientScope
+from .relay_policy import A, BLOCK, ExitGroup, Policy, Rule
+
+ENROLLMENT = Path("/etc/kvn-v5/relay/enrollment.json")
+PROVISION = Path("/var/lib/kvn-v5/provision")
+MAX_RULES = 2300
+DEFAULT_RULES = "a: geoip:ru geosite:category-ru domain:ru domain:рф"
+_ID = re.compile(r"[a-z][a-z0-9-]{0,15}", re.ASCII)
+_TUN = re.compile(r"tun[4-7][0-9]", re.ASCII)
+
+
+@dataclass(frozen=True, slots=True)
+class Peer:
+    id: str
+    device: str
+    probe: str
+    port: int
+
+    def __post_init__(self):
+        if (not isinstance(self.id, str) or not _ID.fullmatch(self.id)
+                or not isinstance(self.device, str) or not _TUN.fullmatch(self.device)
+                or not isinstance(self.probe, str) or "%" in self.probe
+                or type(self.port) is not int or not 0 <= self.port <= 65535):
+            raise ValueError("Неверная карточка туннеля")
+        address = ip_address(self.probe)
+        if address.is_unspecified or address.is_loopback or address.is_multicast:
+            raise ValueError("Неверный адрес проверки туннеля")
+
+    @property
+    def unit(self):
+        return "portal-relay-" + self.id + ".service"
+
+
+@dataclass(frozen=True, slots=True)
+class Enrollment:
+    peers: tuple[Peer, ...]
+    scope: ClientScope | None
+    dns: dict | None
+    geo: dict
+
+
+def enrollment(path=ENROLLMENT):
+    try:
+        doc = json.loads(read_private(path, 16384))
+    except FileNotFoundError:
+        return None
+    if (type(doc) is not dict or set(doc) != {"peers", "scope", "dns", "geo"}
+            or type(doc["peers"]) is not list or not 1 <= len(doc["peers"]) <= 8
+            or type(doc["scope"]) is not dict or set(doc["scope"]) != {"interfaces", "uids"}
+            or any(type(doc["scope"][field]) is not list for field in ("interfaces", "uids"))
+            or type(doc["geo"]) is not dict or not doc["geo"].keys() <= {"geoip", "geosite"}
+            or doc["dns"] is not None and type(doc["dns"]) is not dict):
+        raise ValueError("Неверный файл регистрации маршрутизации")
+    if any(type(row) is not dict or set(row) != {"id", "device", "probe", "port"} for row in doc["peers"]):
+        raise ValueError("Неверная карточка туннеля")
+    peers = tuple(Peer(**row) for row in doc["peers"])
+    if len({row.id for row in peers}) != len(peers) or len({row.device for row in peers}) != len(peers):
+        raise ValueError("Повторяется имя или интерфейс туннеля")
+    for row in doc["geo"].values():
+        if (type(row) is not dict or set(row) != {"sha256", "version"} or not isinstance(row["sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"], re.ASCII)
+                or not isinstance(row["version"], str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", row["version"], re.ASCII)):
+            raise ValueError("Неверные метаданные геобазы")
+    scope = (ClientScope(tuple(doc["scope"]["interfaces"]), tuple(doc["scope"]["uids"]))
+             if any(doc["scope"].values()) else None)
+    return Enrollment(peers, scope, doc["dns"], doc["geo"])
+
+
+def parse_rules(source):
+    if not isinstance(source, str) or len(source.encode("utf-8")) > MAX_RULES:
+        raise ValueError("Список правил слишком большой")
+    names = {"a": A, "block": BLOCK, "tunnel": "exits"}
+    keys = {"ip": "cidrs", "domain": "suffixes", "geoip": "geoip", "geosite": "geosite"}
+    result = []
+    for number, line in enumerate(source.splitlines(), start=1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        target, sep, values = text.partition(":")
+        args = {key: [] for key in keys.values()}
+        try:
+            if not sep or len(result) >= 32:
+                raise ValueError
+            for token in values.split():
+                key, separator, value = token.partition(":")
+                if not separator or not value:
+                    raise ValueError
+                args[keys[key]].append(value)
+            result.append(Rule(names[target.strip()], **{key: tuple(value) for key, value in args.items()}))
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Строка {number}: неверное правило") from exc
+    return tuple(result)
+
+
+def settings(source, priority, enabled, enrolled):
+    rows = parse_rules(source)
+    if not isinstance(priority, str) or len(priority) > 160 or type(enabled) is not bool:
+        raise ValueError("Неверные параметры маршрутизации")
+    selected = tuple(item for item in re.split(r"[,\s]+", priority.strip()) if item)
+    known = tuple(peer.id for peer in enrolled.peers)
+    if len(selected) != len(set(selected)) or not set(selected) <= set(known) or enabled and not selected:
+        raise ValueError("Укажите неповторяющиеся зарегистрированные выходы")
+    if enabled and enrolled.scope is None:
+        raise ValueError("Сначала выделите входы клиентского трафика")
+    policy = Policy(rows, (ExitGroup("exits", selected or known),), "exits")
+    return {"rules": source, "priority": ", ".join(selected), "enabled": enabled}, policy
+
+
+class RelayStore:
+    def __init__(self, root=PROVISION, config=ENROLLMENT):
+        self.root, self.config = root, config
+
+    def _read(self, name, default):
+        try:
+            data = json.loads(read_private(self.root / name, 16384))
+        except FileNotFoundError:
+            return default
+        if type(data) is not dict:
+            raise ValueError("Файл состояния повреждён")
+        return data
+
+    def desired(self, enrolled):
+        state = self._read("relay-settings.json", {"rules": DEFAULT_RULES,
+                           "priority": ", ".join(peer.id for peer in enrolled.peers), "enabled": False})
+        return settings(state.get("rules"), state.get("priority"), state.get("enabled"), enrolled)
+
+    @staticmethod
+    def revision(state):
+        return sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    def status(self):
+        enrolled = enrollment(self.config)
+        if enrolled is None:
+            return {"enrolled": False}
+        state, _ = self.desired(enrolled)
+        observed = self._read("relay-observed.json", {})
+        now = int(time.time())
+        known = {peer.id for peer in enrolled.peers}
+        current = {}
+        if type(observed.get("checked")) is int and 0 <= now - observed["checked"] < 90:
+            raw = observed.get("ready")
+            current = {"checked": observed["checked"], "armed": observed.get("armed") is True,
+                       "active": observed.get("active") if isinstance(observed.get("active"), str)
+                       and observed["active"] in known else None,
+                       "ready": {key: value for key, value in raw.items() if key in known and type(value) is bool}
+                       if type(raw) is dict else {},
+                       "error": observed.get("error") == "apply_failed",
+                       "revision": observed.get("revision") if isinstance(observed.get("revision"), str)
+                       and re.fullmatch(r"[0-9a-f]{64}", observed["revision"], re.ASCII) else None}
+        revision = self.revision(state)
+        return {"enrolled": True, "settings": state, "revision": revision, "observed": current,
+                "peers": [{"id": peer.id, "interface": peer.device, "health_kind": "tun" if not peer.port else "tcp"}
+                          for peer in enrolled.peers], "scoped": enrolled.scope is not None,
+                "geo": {kind: row["version"] for kind, row in enrolled.geo.items()}, "dns": enrolled.dns is not None}
+
+    def save(self, *, rules, priority, enabled, revision):
+        enrolled = enrollment(self.config)
+        if enrolled is None:
+            raise ValueError("Туннели ещё не зарегистрированы")
+        candidate, _ = settings(rules, priority, enabled, enrolled)
+        private_directory(self.root)
+        fd = os.open(self.root / "relay-settings.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
+        with os.fdopen(fd, "rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current, _ = self.desired(enrolled)
+            if self.revision(current) != revision:
+                raise ValueError("Настройки изменились: обновите страницу")
+            write_private(self.root / "relay-settings.json", json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
+        return {"saved": True}

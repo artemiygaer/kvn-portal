@@ -1,0 +1,92 @@
+"""Разрешённые входы мастера, одноразовые коды и отсутствие закрытых ключей в ответах."""
+
+import base64
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock
+
+from v5.core.credentials import hash_admin_password
+from v5.core.network.relay_pair_jobs import PairJobs
+from v5.core.network.relay_pair_setup import firewall
+from v5.core.network.relay_pairing import fingerprint, invitation, parse_invitation, parse_response, response, wire
+from v5.portal.app import create_app
+
+
+def key(num):
+    return "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes([num]) * 32).decode()
+
+
+class PairingTests(TestCase):
+    def test_honor_offer_host_pin_and_expiry(self):
+        offer = invitation(key(2), "192.0.2.1", "192.0.2.2", 28222, clock=lambda: 100)
+        self.assertEqual(parse_invitation(wire(offer), fingerprint(key(2)), clock=lambda: 100), offer)
+        with self.assertRaises(ValueError):
+            parse_invitation(wire(offer), fingerprint(key(3)), clock=lambda: 100)
+        with self.assertRaises(ValueError):
+            parse_invitation(wire(offer), fingerprint(key(2)), clock=lambda: 3700)
+        reply = response(offer, key(3), 42)
+        self.assertEqual(parse_response(wire(reply), fingerprint(key(3)), offer, clock=lambda: 100), reply)
+        other = {**offer, "to": "192.0.2.3"}
+        with self.assertRaises(ValueError):
+            parse_response(wire(reply), fingerprint(key(3)), other, clock=lambda: 100)
+        with self.assertRaises(ValueError):
+            parse_response(wire({**reply, "private_key": "anything"}), fingerprint(key(3)), offer, clock=lambda: 100)
+
+    def test_async_exchange_does_not_repeat_accept_or_connect(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            local = Mock()
+            local.receive.return_value = key(9), 41
+            local.connect.return_value = {"id": "b", "interface": "tun40", "policy": True}
+            a = PairJobs(root / "a", local=local, key=lambda _: key(2))
+            b = PairJobs(root / "b", local=local)
+            launch = Mock()
+            a.enqueue("offer", {"peer": "b", "source": "192.0.2.1", "target": "192.0.2.2", "port": "28222"}, launch=launch)
+            self.assertEqual(a.status(), {"phase": "pending"})
+            a.worker()
+            offer = a.status()
+            fields = {"ticket": offer["ticket"], "pin": offer["pin"], "listen": "", "forward": "no"}
+            for _ in range(2):
+                b.enqueue("accept", fields, launch=launch)
+                b.worker()
+            local.receive.assert_called_once()
+            reply = b.status()
+            fields = {"peer": "b", "ticket": reply["ticket"], "pin": reply["pin"], "scope": "wg0"}
+            a.enqueue("connect", fields, launch=launch)
+            a.worker()
+            self.assertEqual(a.status(), {"phase": "ready", "kind": "connected", "id": "b", "interface": "tun40", "policy": True})
+            with self.assertRaises(ValueError):
+                a.perform("connect", fields)
+            local.connect.assert_called_once()
+            self.assertEqual(set(json.loads(offer["ticket"])), {"kind", "network", "created", "port", "from", "to", "id", "key"})
+
+    def test_exit_firewall_has_exact_private_boundary(self):
+        rules = firewall(40, "10.249.1.1", "10.249.1.2", uplink="eth0").decode()
+        self.assertIn('iifname "tun40" ip saddr 10.249.1.1 oifname "eth0" counter accept', rules)
+        self.assertIn('oifname "tun40" counter drop', rules)
+        self.assertIn('nat oifname "eth0" ip saddr 10.249.1.1 counter masquerade', rules)
+        self.assertIn('192.168.0.0/16', rules)
+        with self.assertRaises(ValueError):
+            firewall(40, "10.249.1.1", "10.249.1.2", uplink='eth0" drop')
+
+    def test_wizard_only_after_reauthentication(self):
+        password = "pair-fixture-password"
+        cfg = {"session_key": "fixture", "allowed_hosts": ["localhost:8443"], "password_hash": hash_admin_password(password)}
+        backend, rpc = Mock(), Mock()
+        rpc.relay_pair_status.return_value = {}
+        app = create_app(cfg, client=backend, core_update_client=rpc)
+        client = app.test_client()
+        origin = "https://localhost:8443"
+        route = "/network/relay/pair"
+        self.assertEqual(client.get(route, base_url=origin).status_code, 303)
+        with client.session_transaction(base_url=origin) as session:
+            session.update(admin=True, csrf="fixture")
+        self.assertIn("Мастер SSH TUN".encode(), client.get(route, base_url=origin).data)
+        form = {"peer": "b", "source": "192.0.2.1", "target": "192.0.2.2", "port": "28222", "csrf": "fixture",
+                "confirm": "yes", "admin_password": password}
+        self.assertEqual(client.post(route + "/offer", base_url=origin, data=form).status_code, 403)
+        rpc.relay_pair_start.assert_not_called()
+        self.assertEqual(client.post(route + "/offer", base_url=origin, headers={"Origin": origin}, data=form).status_code, 303)
+        rpc.relay_pair_start.assert_called_once_with("offer", {x: form[x] for x in ("peer", "source", "target", "port")})

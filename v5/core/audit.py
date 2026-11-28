@@ -21,7 +21,7 @@ OPERATIONS = frozenset({
     "maintenance.backup", "maintenance.reset_admin",
     "maintenance.core_update", "maintenance.core_recover",
     "provision.prepare",
-    "core.forwarding_enable",
+    "core.forwarding_enable", "core.relay_save", "core.relay_pair_start",
     "lifecycle.change_tunnel",
     "lifecycle.change_hysteria",
     "console.authorize", "console.attach",

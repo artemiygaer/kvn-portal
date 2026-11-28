@@ -30,6 +30,7 @@ from .core_update_routes import register_core_update
 from .console_client import ConsoleClient
 from .console_routes import SID as CONSOLE_SID, install_console_routes
 from .system_update_routes import register_system_updates, snapshot as system_snapshot
+from .relay_routes import register_relay
 from .migration_client import MigrationClient
 from .migration_routes import register_migration
 from .log_routes import register_logs
@@ -639,6 +640,7 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
     register_observability(app, backend, lifecycle, csrf_token, require_csrf)
     register_core_update(app, core_updates, csrf_token, require_csrf, PORTAL_CSP)
     register_system_updates(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
+    register_relay(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
     register_ssh_accounts(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
     install_console_routes(app, console, csrf_token, require_csrf, PORTAL_CSP,
                            controls=core_updates, verify_admin=verify_ssh_admin)
