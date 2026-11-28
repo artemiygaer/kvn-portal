@@ -19,6 +19,7 @@ from .observability.live import Observer
 from .observability.collector import DIRECTORY as OBSERVATION_DIRECTORY
 from .observability.history import History, WINDOWS, summarize
 from .observability.ssh import session_id
+from .network.relay_pair_jobs import PairJobs
 from .packages.manifest import PackageError
 from .packages.status import package_status
 from .site.document import MAX_HTML_BYTES, SiteStore, UnsafeDocument
@@ -151,6 +152,24 @@ class AgentApplication:
         if (type(request["version"]) is not int or request["version"] != CORE_API_VERSION
                 or not isinstance(request["method"], str) or not isinstance(request["params"], dict)):
             return {"ok": False, "error": "invalid_request"}
+        method, params = request["method"], request["params"]
+        if method in ("relay.pair_status", "relay.pair_start"):
+            if body is not None:
+                return {"ok": False, "error": "invalid_request"}
+            try:
+                jobs = PairJobs()
+                if method == "relay.pair_status" and not params:
+                    result = jobs.status()
+                elif method == "relay.pair_start" and params.keys() == {"action", "params"}:
+                    result = jobs.enqueue_background(params["action"], params["params"])
+                    audit.record("core.relay_pair_start", True)
+                else:
+                    return {"ok": False, "error": "invalid_request"}
+                return {"ok": True, "result": result}
+            except (OSError, ValueError, SubprocessError):
+                if method == "relay.pair_start":
+                    audit.record("core.relay_pair_start", False)
+                return {"ok": False, "error": "relay_pair_rejected"}
         if self.tls is not None and request["method"] in ("tls.status", "tls.issue", "tls.import", "tls.diagnose", "tls.prepare"):
             result = self._tls_dispatch(request["method"], request["params"], body)
             audit.outcome(request, result)

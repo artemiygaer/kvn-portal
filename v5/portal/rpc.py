@@ -26,6 +26,12 @@ class HostClient:
     def status(self) -> dict:
         return self._request("host.status", {})
 
+    def relay_pair_status(self) -> dict:
+        return self._request("relay.pair_status", {})
+
+    def relay_pair_start(self, action, params) -> dict:
+        return self._request("relay.pair_start", {"action": action, "params": params})
+
     def tls_status(self) -> dict:
         return self._request("tls.status", {})
 
@@ -104,7 +110,7 @@ class HostClient:
             if response.get("ok") is False:
                 error = response.get("error")
                 if error in ("tls_busy", "tls_unavailable", "zerossl_not_configured", "site_invalid", "site_unavailable", "invalid_request") or (
-                    method.startswith(("package.", "lifecycle.", "users.", "core.", "ssh.")) and isinstance(error, str)
+                    method.startswith(("package.", "lifecycle.", "users.", "core.", "ssh.", "relay.")) and isinstance(error, str)
                     and re.fullmatch("[a-z0-9_]{1,64}", error)
                 ):
                     raise AgentRejected(error)
@@ -136,12 +142,6 @@ class PackageClient(HostClient):
 
 
 class CoreUpdateClient(HostClient):
-    def relay_pair_status(self) -> dict:
-        return self._request("core.relay_pair_status", {}, timeout=8)
-
-    def relay_pair_start(self, action, params) -> dict:
-        return self._request("core.relay_pair_start", {"action": action, "params": params}, timeout=9)
-
     def relay_status(self) -> dict:
         return self._request("core.relay_status", {}, timeout=8)
 

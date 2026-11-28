@@ -22,7 +22,6 @@ from .portal_store import LIFETIME, PortalUpdateStore, TICKET, UpdateStoreError
 from .ssh_accounts import MAX_REQUEST as SSH_MAX_REQUEST, SCHEMAS as SSH_SCHEMAS
 from . import release_poll, system_updates
 from v5.core.network.relay_control import RelayStore
-from v5.core.network.relay_pair_jobs import PairJobs, schedule as schedule_pair_job
 
 SOCKET = "/run/kvn-v5-core-update.sock"
 _PEER = struct.Struct("3i")
@@ -37,7 +36,6 @@ _METHODS.update({"core.system_status": frozenset(), "core.system_check": frozens
 _METHODS["core.shell_control"] = frozenset({"action", "confirm"})
 _METHODS.update({"core.relay_status": frozenset(),
                  "core.relay_save": frozenset({"rules", "priority", "enabled", "revision"})})
-_METHODS.update({"core.relay_pair_status": frozenset(), "core.relay_pair_start": frozenset({"action", "params"})})
 
 
 def _ssh_accounts(action, params):
@@ -202,18 +200,6 @@ class PortalUpdateApplication:
             return {**system_updates.status(), "portal_release": release_poll.snapshot(installed_version(self.store.live))}
         if method == "core.relay_status":
             return RelayStore().status()
-        if method == "core.relay_pair_status":
-            return PairJobs().status()
-        if method == "core.relay_pair_start":
-            ok = False
-            try:
-                result = PairJobs().enqueue(params["action"], params["params"], launch=schedule_pair_job)
-                ok = True
-                return result
-            except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                raise UpdateStoreError("relay_pair_rejected") from exc
-            finally:
-                audit.record(method, ok)
         if method == "core.relay_save":
             ok = False
             try:

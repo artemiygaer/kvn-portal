@@ -7,17 +7,18 @@ import os
 import logging
 from pathlib import Path
 import subprocess
+from threading import Thread
 import time
 
 from v5.core.private_files import private_directory, read_private, write_private
 
-from .relay_control import PROVISION
 from .relay_pair_setup import LocalSetup, make_key
 from .relay_pairing import (PEER_ID, TTL, fingerprint, invitation, ipv4, parse_invitation,
                             parse_response, port, response, wire)
 
 _JOB = "portal-relay-pair"
 _LOG = logging.getLogger(__name__)
+PAIR_ROOT = Path("/var/lib/kvn-v5/relay-pairing")
 _SCHEMAS = {"offer": {"peer", "source", "target", "port"}, "accept": {"ticket", "pin", "listen", "forward"},
             "connect": {"peer", "ticket", "pin", "scope"}}
 
@@ -48,7 +49,7 @@ def validated(action, params):
 
 class PairJobs:
     def __init__(self, root=None, *, local=None, key=make_key, clock=time.time):
-        self.root = root if root is not None else PROVISION / "relay-pairing"
+        self.root = root if root is not None else PAIR_ROOT
         self.local = local if local is not None else LocalSetup()
         self.key, self.clock = key, clock
 
@@ -152,6 +153,20 @@ class PairJobs:
             self._write("last.json", result)
             (self.root / "request.json").unlink(missing_ok=True)
 
+    def enqueue_background(self, action, params, *, launch=None):
+        start = launch if launch is not None else schedule
+
+        def run_job():
+            try:
+                start()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                _LOG.warning("Мастер %s: не удалось поставить фоновую задачу", action)
+                with self.locked(blocking=True):
+                    self._write("last.json", {"phase": "failed", "error": "system"})
+                    (self.root / "request.json").unlink(missing_ok=True)
+
+        return self.enqueue(action, params, launch=lambda: Thread(target=run_job, daemon=True, name=_JOB).start())
+
 
 def schedule():
     if Path("/usr/local/lib/.kvn-v5-core/pending").exists():
@@ -159,7 +174,7 @@ def schedule():
     options = ("UMask=0077", "ProtectSystem=strict", "ReadWritePaths=/etc /var/lib", "ReadOnlyPaths=/etc/ssh", "ProtectHome=yes",
                "ProtectKernelModules=yes", "ProtectControlGroups=yes", "NoNewPrivileges=yes", "PrivateTmp=yes",
                "InaccessiblePaths=-/run/docker.sock -/run/containerd/containerd.sock", "RuntimeMaxSec=180s",
-               "StateDirectory=kvn-v5/provision", "StateDirectoryMode=0700", "MemoryMax=128M",
+               "MemoryMax=128M",
                "CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE",
                "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK")
     command = ("/usr/bin/systemd-run", "--quiet", "--no-block", "--collect", f"--unit={_JOB}",

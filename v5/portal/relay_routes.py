@@ -7,13 +7,13 @@ from v5.core.network.relay_control import parse_rules
 from .rpc import AgentRejected, AgentUnavailable
 
 
-def register_relay(app, client, csrf_token, require_csrf, verify_admin):
+def register_relay(app, client, csrf_token, require_csrf, verify_admin, *, pairing_client):
     @app.get("/network/relay/pair")
     def relay_pair_page():
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         try:
-            status = client.relay_pair_status()
+            status = pairing_client.relay_pair_status()
         except (AgentRejected, AgentUnavailable, AttributeError):
             status = None
         return render_template("relay_pair.html", pairing=status, csrf=csrf_token())
@@ -35,7 +35,7 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin):
         else:
             try:
                 fields = {key: request.form.get(key, "no" if key == "forward" else "").strip() for key in keys}
-                client.relay_pair_start(action, fields)
+                pairing_client.relay_pair_start(action, fields)
                 flash("Операция поставлена в очередь. Обновите состояние через несколько секунд.")
             except AgentRejected:
                 flash("Операция отклонена. Проверьте данные, отпечаток и состояние мастера.", "error")

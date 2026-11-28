@@ -640,7 +640,7 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
     register_observability(app, backend, lifecycle, csrf_token, require_csrf)
     register_core_update(app, core_updates, csrf_token, require_csrf, PORTAL_CSP)
     register_system_updates(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
-    register_relay(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
+    register_relay(app, core_updates, csrf_token, require_csrf, verify_ssh_admin, pairing_client=backend)
     register_ssh_accounts(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
     install_console_routes(app, console, csrf_token, require_csrf, PORTAL_CSP,
                            controls=core_updates, verify_admin=verify_ssh_admin)

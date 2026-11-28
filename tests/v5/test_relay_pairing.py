@@ -4,6 +4,7 @@ import base64
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -19,6 +20,30 @@ def key(num):
 
 
 class PairingTests(TestCase):
+    def test_background_ack_does_not_wait_for_launch(self):
+        with TemporaryDirectory() as directory:
+            jobs = PairJobs(Path(directory) / "jobs", key=lambda _: key(1))
+            started, allowed, finished = Event(), Event(), Event()
+
+            def launch():
+                started.set()
+                try:
+                    if allowed.wait(timeout=5):
+                        jobs.worker()
+                finally:
+                    finished.set()
+
+            result = jobs.enqueue_background("offer", {"peer": "b", "source": "192.0.2.1",
+                                             "target": "192.0.2.2", "port": "28222"}, launch=launch)
+            try:
+                self.assertEqual(result, {"queued": True})
+                self.assertTrue(started.wait(timeout=3))
+                self.assertEqual(jobs.status(), {"phase": "pending"})
+            finally:
+                allowed.set()
+                self.assertTrue(finished.wait(timeout=5))
+            self.assertEqual(jobs.status()["kind"], "offer")
+
     def test_honor_offer_host_pin_and_expiry(self):
         offer = invitation(key(2), "192.0.2.1", "192.0.2.2", 28222, clock=lambda: 100)
         self.assertEqual(parse_invitation(wire(offer), fingerprint(key(2)), clock=lambda: 100), offer)
@@ -75,7 +100,7 @@ class PairingTests(TestCase):
         password = "pair-fixture-password"
         cfg = {"session_key": "fixture", "allowed_hosts": ["localhost:8443"], "password_hash": hash_admin_password(password)}
         backend, rpc = Mock(), Mock()
-        rpc.relay_pair_status.return_value = {}
+        backend.relay_pair_status.return_value = {}
         app = create_app(cfg, client=backend, core_update_client=rpc)
         client = app.test_client()
         origin = "https://localhost:8443"
@@ -87,6 +112,6 @@ class PairingTests(TestCase):
         form = {"peer": "b", "source": "192.0.2.1", "target": "192.0.2.2", "port": "28222", "csrf": "fixture",
                 "confirm": "yes", "admin_password": password}
         self.assertEqual(client.post(route + "/offer", base_url=origin, data=form).status_code, 403)
-        rpc.relay_pair_start.assert_not_called()
+        backend.relay_pair_start.assert_not_called()
         self.assertEqual(client.post(route + "/offer", base_url=origin, headers={"Origin": origin}, data=form).status_code, 303)
-        rpc.relay_pair_start.assert_called_once_with("offer", {x: form[x] for x in ("peer", "source", "target", "port")})
+        backend.relay_pair_start.assert_called_once_with("offer", {x: form[x] for x in ("peer", "source", "target", "port")})

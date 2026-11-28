@@ -10,6 +10,8 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m v5.core.agent --socket /run/kvn-v5-agent/control.sock --web-uid @WEB_UID@
 RuntimeDirectory=kvn-v5-agent
 RuntimeDirectoryMode=0750
+StateDirectory=kvn-v5/relay-pairing
+StateDirectoryMode=0700
 UMask=0007
 NoNewPrivileges=yes
 PrivateTmp=yes
