@@ -1,6 +1,5 @@
 """Открыть Shell один раз после подтверждённого перехода с v5.0.8."""
 
-import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -47,8 +46,16 @@ def control(action, confirm, *, live=LIVE, transactions=TRANSACTIONS, run=subpro
     return {"queued": True}
 
 
+def _websockets_available():
+    try:
+        from websockets import serve
+    except ImportError:
+        return False
+    return callable(serve)
+
+
 def _ensure_dependency():
-    if importlib.util.find_spec("websockets") is None:
+    if not _websockets_available():
         system = parse_os_release(Path("/etc/os-release").read_text(encoding="utf-8"))
         run_apt_transaction(system, ("python3-websockets",))
 

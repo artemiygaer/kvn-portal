@@ -133,6 +133,6 @@ class SSHAccountsTests(TestCase):
         host.package_status.side_effect = AgentUnavailable
         overview = client.get("/", base_url=origin)
         self.assertEqual(overview.status_code, 200)
-        for marker in ("SSH-пользователи", "operator", "192.0.2.15", "01.01.1970 00:00:00 UTC", "1 ч 1 мин"):
+        for marker in ("Активные SSH-сеансы", "operator", "192.0.2.15", "01.01.1970 00:00:00 UTC", "1 ч 1 мин"):
             self.assertIn(marker.encode(), overview.data)
         self.assertNotIn(b"KVN", overview.data)

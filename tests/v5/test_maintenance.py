@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
+from tests.v5.fixtures.portal_navigation_contract import assert_only_navigation
 from v5.core.credentials import verify_admin_password
 from v5.core.maintenance import access, backup
 from v5.portal.app import create_app
@@ -118,6 +119,6 @@ class AccessTests(TestCase):
         page = browser.get("/maintenance", base_url=origin)
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"reset-admin", page.data)
-        self.assertNotIn(b"<script", page.data)
+        assert_only_navigation(self, page)
         self.assertEqual(browser.post("/maintenance", base_url=origin, headers={"Origin": origin}).status_code, 405)
         self.assertEqual(backend.mock_calls, [])

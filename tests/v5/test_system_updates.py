@@ -119,7 +119,7 @@ class SystemUpdatesTests(TestCase):
             self.assertIn(f"--unit={upgrade.UNIT}", runner.call_args.args[0])
             old.parent.rename(transactions / "previous")
             self.assertNotIn(upgrade.WEB_SOCKET_UNIT, runner.call_args.args[0])
-            with patch.object(upgrade.importlib.util, "find_spec", return_value=True):
+            with patch.object(upgrade, "_websockets_available", return_value=True):
                 upgrade.activate(live=live, transactions=transactions, run=runner)
             self.assertEqual(runner.call_args.args[0], (upgrade.SYSTEMCTL, "start", upgrade.WEB_SOCKET_UNIT))
 

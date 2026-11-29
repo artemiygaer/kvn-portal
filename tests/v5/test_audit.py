@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from tests.v5.fixtures.portal_navigation_contract import assert_only_navigation
 from v5.core import audit
 from v5.core.agent import AgentApplication
 from v5.core.contracts import CORE_API_VERSION
@@ -97,7 +98,7 @@ class AuditTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Ошибка".encode(), response.data)
         self.assertNotIn(b"fixture-secret", response.data)
-        self.assertNotIn(b"<script", response.data)
+        assert_only_navigation(self, response)
         backend.journal_recent.assert_called_once_with("xray")
         backend.journal_recent.side_effect = AgentUnavailable()
         response = admin.get("/logs", base_url=ORIGIN)

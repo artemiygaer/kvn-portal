@@ -16,7 +16,8 @@ import sys
 import time
 
 UNIT_LIST = "systemctl list-unit-files --type=service --no-legend --no-pager"
-ASSET = "kvn-portal-v5-installer.tar.gz"
+ASSET = "portal-v5-installer.tar.gz"
+LEGACY_ASSET = "kvn-portal-v5-installer.tar.gz"
 RELEASES = "https://github.com/artemiygaer/kvn-portal/releases/download"
 VM_NAMES = {22053: "phase2-debian12", 22054: "phase2-debian13", 22055: "phase3-debian13", 22056: "phase3-debian12",
             22057: "phase3-debian13-full", 22058: "phase4-debian13", 22059: "phase4-debian12",
@@ -29,9 +30,11 @@ TLS_FORWARD = {22056: (22443, 22444)}
 
 
 def release_asset(tag):
-    if not re.fullmatch(r"v5\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", tag, flags=re.ASCII):
+    match = re.fullmatch(r"v5\.([0-9]+)\.([0-9]+)(?:-[A-Za-z0-9.-]+)?", tag, flags=re.ASCII)
+    if not match:
         raise ValueError("Нужен точный тег v5 (не URL и не ветка)")
-    return f"{RELEASES}/{tag}/{ASSET}"
+    name = ASSET if tuple(map(int, match.groups())) >= (0, 7) else LEGACY_ASSET
+    return f"{RELEASES}/{tag}/{name}"
 
 
 class Lab:

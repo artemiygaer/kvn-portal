@@ -1,5 +1,7 @@
 """Первый вход и компактная сводка без Docker, VPN и фоновой истории."""
 
+from base64 import b64encode
+from hashlib import sha256
 import hmac
 from io import BytesIO
 import json
@@ -40,6 +42,8 @@ from .ssh_accounts_routes import register_ssh_accounts
 from .user_routes import register_users
 
 PORTAL_CSP = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+NAV_INTEGRITY = "sha256-" + b64encode(
+    sha256((Path(__file__).parent / "static/navigation.js").read_bytes()).digest()).decode("ascii")
 
 TLS_MESSAGES = {
     "active": "Сертификат применён", "unchanged": "Продление пока не требуется",
@@ -194,6 +198,7 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
         path = Path(os.environ.get("KVN_V5_WEB_CONFIG", "/etc/kvn-v5/web/config.json"))
         config = json.loads(path.read_text(encoding="utf-8"))
     app = Flask(__name__)
+    app.jinja_env.globals["navigation_integrity"] = NAV_INTEGRITY
     # Прокси очищает пользовательский заголовок и задаёт собственный префикс.
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=0, x_host=0, x_port=0, x_prefix=1)
@@ -240,7 +245,10 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
         # same-origin сохраняет строгую проверку POST без Referer на чужих сайтах.
         response.headers["Referrer-Policy"] = ("no-referrer" if request.path.startswith("/sub/")
                                               or request.path == "/settings/site/preview" else "same-origin")
-        response.headers.setdefault("Content-Security-Policy", PORTAL_CSP)
+        csp = PORTAL_CSP
+        if response.mimetype == "text/html" and session.get("admin") is True:
+            csp += f"; script-src '{NAV_INTEGRITY}'"
+        response.headers.setdefault("Content-Security-Policy", csp)
         return response
 
     def csrf_token():

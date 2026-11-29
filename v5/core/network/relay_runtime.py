@@ -1,7 +1,6 @@
 """Опциональная системная служба управления заранее зарегистрированной сетью."""
 
 from concurrent.futures import ThreadPoolExecutor
-from importlib.util import find_spec
 from ipaddress import ip_address
 import json
 import logging
@@ -20,6 +19,14 @@ from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, 
 from .relay_switch import KernelSwitch
 
 _LOG = logging.getLogger(__name__)
+
+
+def _dns_available():
+    try:
+        from dns.message import from_wire
+    except ImportError:
+        return False
+    return callable(from_wire)
 
 
 def command(args, *, check=True):
@@ -99,7 +106,7 @@ class Runtime:
             return
         if set(values) != {"listen", "port", "upstream", "sources"} or type(values["sources"]) is not list:
             raise ValueError("Некорректные настройки управляемого DNS")
-        if find_spec("dns") is None:
+        if not _dns_available():
             raise ValueError("Для управляемого DNS нужен python3-dnspython")
         resolver = ManagedDNS(self, values["upstream"], tuple(values["sources"]))
 

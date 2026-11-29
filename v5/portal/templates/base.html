@@ -56,7 +56,7 @@
     </div>
   </header>
   <main id="main" tabindex="-1">{% block body %}{% endblock %}</main>
-  {% if session.get('admin') is sameas true %}<script defer src="{{ url_for('static', filename='navigation.js') }}"></script>{% endif %}
+  {% if session.get('admin') is sameas true %}<script defer src="{{ url_for('static', filename='navigation.js') }}" integrity="{{ navigation_integrity }}"></script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -6,6 +6,7 @@ import re
 from unittest import TestCase
 from unittest.mock import Mock
 
+from tests.v5.fixtures.portal_navigation_contract import assert_only_navigation
 from v5.portal.app import create_app
 from v5.portal.rpc import AgentUnavailable
 
@@ -39,7 +40,7 @@ class PortalUITests(TestCase):
         self.assertIn(b'href="/modules#module-upload"', page.data)
         self.assertIn(b'href="#main"', page.data)
         self.assertEqual(page.data.count(b'aria-current="page"'), 1)
-        self.assertNotIn(b"<script", page.data)
+        assert_only_navigation(self, page)
         self.assertNotIn(b"xterm", page.data)
         css = self.admin.get("/static/portal.css", base_url=ORIGIN)
         try:
@@ -158,7 +159,7 @@ class PortalUITests(TestCase):
         self.assertIn("script-src 'self'", page.headers["Content-Security-Policy"])
         self.lifecycle.plan.assert_called_once_with("wireguard")
         self.lifecycle.set_enabled.assert_not_called()
-        self.assertNotIn("script-src", self.admin.get("/", base_url=ORIGIN).headers["Content-Security-Policy"])
+        assert_only_navigation(self, self.admin.get("/", base_url=ORIGIN))
 
     def test_forms_preserve_origin_and_subscription_keeps_no_referrer(self):
         for path in ("/login", "/modules"):

@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 import unittest
 
-from tests.v5.debian_core_e2e import release_asset
+from tests.v5.debian_core_e2e import ASSET, release_asset
 from v5.core.packages.manifest import PackageError, canonical_json
 from v5.tools.build_installer import build, NAME
 
@@ -21,6 +21,9 @@ class InstallerArtifactTests(unittest.TestCase):
         self.assertEqual(release_asset("v5.0.0-rc.1"),
                          "https://github.com/artemiygaer/kvn-portal/releases/download/"
                          "v5.0.0-rc.1/kvn-portal-v5-installer.tar.gz")
+        self.assertEqual(release_asset("v5.0.10"),
+                         "https://github.com/artemiygaer/kvn-portal/releases/download/"
+                         "v5.0.10/portal-v5-installer.tar.gz")
         for tag in ("v4.2.0", "main", "latest", "v5.0.0/../../", "https://example.com/v5.0.0", "v5.0.0\n"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release_asset(tag)
@@ -83,7 +86,7 @@ class InstallerArtifactTests(unittest.TestCase):
         snippet = GUIDE.read_text(encoding="utf-8").split("```bash\n", 1)[1].split("\n```", 1)[0]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            artifact = root / NAME
+            artifact = root / ASSET
             digest = build(artifact)
             fake_bin = root / "bin"
             fake_bin.mkdir()
@@ -96,7 +99,7 @@ test "$2" = --fail
 test "$3" = --location
 test "$4:$5:$6:$7" = --proto:=https:--proto-redir:=https
 test "$8" = -o
-test "$9" = kvn-portal-v5-installer.tar.gz
+test "$9" = portal-v5-installer.tar.gz
 test "${10}" = "$KVN_TEST_URL"
 test "$KVN_TEST_NETWORK" = available || exit 22
 cp -- "$KVN_TEST_ARTIFACT" "$9"
@@ -120,9 +123,9 @@ touch -- "$KVN_TEST_MARKER"
                     staging.mkdir()
                     env = {"PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
                            "LC_ALL": "C.UTF-8", "TMPDIR": str(staging),
-                           "KVN_TEST_URL": release_asset("v5.0.0-rc.1"), "KVN_TEST_ARTIFACT": str(artifact),
+                           "KVN_TEST_URL": release_asset("v5.0.10"), "KVN_TEST_ARTIFACT": str(artifact),
                            "KVN_TEST_NETWORK": network, "KVN_TEST_MARKER": str(marker)}
-                    result = subprocess.run([bash, "-c", snippet], input=f"v5.0.0-rc.1\n{expected_hash}\n",
+                    result = subprocess.run([bash, "-c", snippet], input=f"v5.0.10\n{expected_hash}\n",
                                             env=env, text=True, capture_output=True, timeout=10)
                     self.assertEqual(result.returncode, expected_code, result.stderr)
                     self.assertEqual(marker.exists(), expected_code == 0)
