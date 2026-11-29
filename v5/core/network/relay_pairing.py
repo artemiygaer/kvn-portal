@@ -11,7 +11,7 @@ import time
 
 from v5.core.packages.manifest import json_object
 
-from .ssh_tun import ed25519
+from .ssh_tun import ed25519, validate_port
 
 TTL = 3600
 PEER_ID = re.compile(r"[a-z][a-z0-9-]{0,15}", re.ASCII)
@@ -28,12 +28,6 @@ def ipv4(value):
     if address.is_unspecified or address.is_multicast or address.is_loopback or address.is_link_local:
         raise ValueError("Недопустимый IPv4 узла")
     return str(address)
-
-
-def port(value):
-    if type(value) is not int or not 1024 <= value <= 65535:
-        raise ValueError("Нужен отдельный порт от 1024 до 65535")
-    return value
 
 
 def wire(value):
@@ -66,7 +60,7 @@ def invitation(key, source, target, port_number, *, clock=time.time):
         raise ValueError("Узлы A и B должны иметь разные адреса")
     prefix = IPv4Network((int(NET.network_address) + secrets.randbelow(16384) * 4, 30))
     return {"kind": "portal-ssh-tun-offer/1", "id": secrets.token_hex(16), "created": int(clock()), "from": source,
-            "to": target, "port": port(port_number), "network": str(prefix), "key": ed25519(key)}
+            "to": target, "port": validate_port(port_number), "network": str(prefix), "key": ed25519(key)}
 
 
 def parse_invitation(source, pin, *, clock=time.time):
@@ -75,7 +69,7 @@ def parse_invitation(source, pin, *, clock=time.time):
         raise ValueError("Истёк срок приглашения")
     if ipv4(result["from"]) == ipv4(result["to"]):
         raise ValueError("Адреса A и B совпадают")
-    port(result["port"])
+    validate_port(result["port"])
     prefix = IPv4Network(result["network"])
     if prefix.prefixlen != 30 or not prefix.subnet_of(NET):
         raise ValueError("Недопустимая сеть TUN")

@@ -76,6 +76,13 @@ class PolicyTests(unittest.TestCase):
 
 
 class SSHTests(unittest.TestCase):
+    def test_standard_port_uses_openssh_known_hosts_syntax(self):
+        for address in ("192.0.2.2", "2001:db8::2"):
+            client = TunnelClient(address, 22, "portal-tunnel", 40, 41, _key())
+            self.assertEqual(client.known_hosts(), f"{address} {_key()}\n".encode())
+            command = client.command(identity="/run/portal-tun/id", known_hosts="/run/portal-tun/known_hosts")
+            self.assertEqual(command[command.index("-p") + 1], "22")
+
     def test_client_uses_pinned_key_and_reconnect_signals(self):
         client = TunnelClient("2001:db8::2", 28222, "portal-tunnel", 40, 41, _key())
         self.assertEqual(client.known_hosts(), f"[2001:db8::2]:28222 {_key()}\n".encode())
@@ -107,7 +114,7 @@ class SSHTests(unittest.TestCase):
 
     def test_no_arbitrary_flags_user_paths_or_key_comments(self):
         for fields in (("-oProxyCommand=x", 28222, "portal-tunnel", 40, 41, _key()),
-                       ("192.0.2.2", 22, "portal-tunnel", 40, 41, _key()),
+                       ("192.0.2.2", 23, "portal-tunnel", 40, 41, _key()),
                        ("192.0.2.2", 28222, "root", 40, 41, _key()),
                        ("192.0.2.2", 28222, "portal-tunnel", 99, 41, _key()),
                        ("192.0.2.2", 28222, "portal-tunnel", 40, 41, _key() + "\nPermitRootLogin yes")):

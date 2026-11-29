@@ -59,6 +59,14 @@ class PairingTests(TestCase):
         with self.assertRaises(ValueError):
             parse_response(wire({**reply, "private_key": "anything"}), fingerprint(key(3)), offer, clock=lambda: 100)
 
+    def test_standard_port_invitation_preserves_existing_wire_format(self):
+        offer = invitation(key(2), "192.0.2.1", "192.0.2.2", 22, clock=lambda: 100)
+        self.assertEqual(offer["kind"], "portal-ssh-tun-offer/1")
+        self.assertEqual(parse_invitation(wire(offer), fingerprint(key(2)), clock=lambda: 100)["port"], 22)
+        for blocked in (21, 443, 844):
+            with self.assertRaises(ValueError):
+                invitation(key(2), "192.0.2.1", "192.0.2.2", blocked, clock=lambda: 100)
+
     def test_async_exchange_does_not_repeat_accept_or_connect(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

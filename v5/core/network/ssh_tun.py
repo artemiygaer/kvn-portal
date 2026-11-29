@@ -9,6 +9,7 @@ import re
 
 SSH = "/usr/bin/ssh"
 SSHD = "/usr/sbin/sshd"
+STANDARD_PORT = 22
 _LOGIN = re.compile(r"[a-z_][a-z0-9_-]{0,30}", re.ASCII)
 _PATH = re.compile(r"(?:/[a-zA-Z0-9_.-]+)+", re.ASCII)
 _KEY_HEADER = b"\0\0\0\x0bssh-ed25519\0\0\0\x20"
@@ -29,9 +30,9 @@ def _login(value: str) -> str:
     return value
 
 
-def _port(value: int) -> int:
-    if type(value) is not int or not 1024 <= value <= 65535:
-        raise ValueError("Укажите отдельный непривилегированный порт SSH TUN")
+def validate_port(value: int) -> int:
+    if type(value) is not int or not (value == STANDARD_PORT or 1024 <= value <= 65535):
+        raise ValueError("Нужен стандартный TCP/22 или выделенный порт 1024–65535")
     return value
 
 
@@ -73,14 +74,15 @@ class TunnelClient:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "address", _address(self.address))
-        _port(self.port)
+        validate_port(self.port)
         _login(self.user)
         _tun(self.local_tun)
         _tun(self.remote_tun)
         ed25519(self.host_key)
 
     def known_hosts(self) -> bytes:
-        return f"[{self.address}]:{self.port} {self.host_key}\n".encode("ascii")
+        host = self.address if self.port == STANDARD_PORT else f"[{self.address}]:{self.port}"
+        return f"{host} {self.host_key}\n".encode("ascii")
 
     def command(self, *, identity: str, known_hosts: str) -> tuple[str, ...]:
         """Не читать настройки пользователя, не переиспользовать чужой SSH-сеанс."""
@@ -121,7 +123,7 @@ def authorized_keys(grants: tuple[TunnelGrant, ...]) -> bytes:
 def server_config(*, address: str, port: int, user: str, host_key: str, keys_file: str, pid_file: str) -> bytes:
     """Конфиг отдельного listener. Никогда не включается в основной sshd_config."""
     lines = (
-        f"Port {_port(port)}", f"ListenAddress {_address(address)}", f"AllowUsers {_login(user)}",
+        f"Port {validate_port(port)}", f"ListenAddress {_address(address)}", f"AllowUsers {_login(user)}",
         f"HostKey {_path(host_key)}", f"AuthorizedKeysFile {_path(keys_file)}", f"PidFile {_path(pid_file)}",
         "HostKeyAlgorithms ssh-ed25519", "PubkeyAcceptedAlgorithms ssh-ed25519", "StrictModes yes",
         "PubkeyAuthentication yes", "AuthenticationMethods publickey", "PermitRootLogin no",

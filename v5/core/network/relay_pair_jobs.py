@@ -14,7 +14,8 @@ from v5.core.private_files import private_directory, read_private, write_private
 
 from .relay_pair_setup import LocalSetup, make_key
 from .relay_pairing import (PEER_ID, TTL, fingerprint, invitation, ipv4, parse_invitation,
-                            parse_response, port, response, wire)
+                            parse_response, response, wire)
+from .ssh_tun import validate_port
 
 _JOB = "portal-relay-pair"
 _LOG = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ def validated(action, params):
         ipv4(params["target"])
         if not 1 <= len(params["port"]) <= 5 or not params["port"].isascii() or not params["port"].isdigit():
             raise ValueError("Неверный TCP-порт")
-        port(int(params["port"]))
+        validate_port(int(params["port"]))
     elif action == "accept":
         parse_invitation(params["ticket"], params["pin"])
         if params["listen"]:
