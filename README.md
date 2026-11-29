@@ -26,7 +26,7 @@
   cd "$work"
   curl --disable -fL --proto '=https' --proto-redir '=https' -o portal-v5-installer.tar.gz \
     https://github.com/artemiygaer/kvn-portal/releases/download/v5.0.10/portal-v5-installer.tar.gz
-  echo '86fc917c395fd5b82f79ac2535c1f9aa4680a924d37c2b96193d0ec11c1f7866  portal-v5-installer.tar.gz' | sha256sum -c -
+  echo 'cb01d53a42d796dd96aa9ee528690b16cf206f7105b84fe05621b45a8d76e1a5  portal-v5-installer.tar.gz' | sha256sum -c -
   tar -xzf portal-v5-installer.tar.gz --no-same-owner --no-same-permissions
   bash v5/install/install.sh
 )
