@@ -136,11 +136,14 @@ def server_config(*, address: str, port: int, user: str, host_key: str, keys_fil
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def shared_listener_options(keys_file: str) -> dict[str, str]:
+def shared_listener_options(keys_file: str | tuple[str, ...]) -> dict[str, str]:
     """Явные ограничения выделенной учётки на уже работающем OpenSSH."""
+    files = (keys_file,) if isinstance(keys_file, str) else keys_file
+    if not isinstance(files, tuple) or not 1 <= len(files) <= 8:
+        raise ValueError("Нужны файлы открытых ключей для SSH TUN")
     return {
         "AuthenticationMethods": "publickey",
-        "AuthorizedKeysFile": _path(keys_file),
+        "AuthorizedKeysFile": " ".join(_path(path) for path in files),
         "AuthorizedKeysCommand": "none",
         "TrustedUserCAKeys": "none",
         "PubkeyAuthentication": "yes",
@@ -159,7 +162,7 @@ def shared_listener_options(keys_file: str) -> dict[str, str]:
     }
 
 
-def shared_listener_config(*, addresses: tuple[str, ...], user: str, keys_file: str) -> bytes:
+def shared_listener_config(*, addresses: tuple[str, ...], user: str, keys_file: str | tuple[str, ...]) -> bytes:
     """Drop-in не меняет глобальные порты, ключи хоста или вход администратора."""
     if not isinstance(addresses, tuple) or not 1 <= len(addresses) <= 8:
         raise ValueError("Нужен список локальных IP для SSH TUN")

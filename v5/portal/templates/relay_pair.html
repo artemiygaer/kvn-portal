@@ -15,11 +15,19 @@
 <section class="panel">
  <div class="section-heading"><h2>Состояние обмена</h2><a class="button secondary" href="{{ url_for('relay_pair_page') }}">Обновить состояние</a></div>
  {% if pairing.phase == 'pending' %}<p role="status">Операция выполняется.</p>
- {% elif pairing.phase == 'failed' %}<p class="alert" role="alert">Операция не подтверждена. Проверьте зависимости, адреса, свободный порт и журнал <code>portal-relay-pair.service</code>.</p>
+ {% elif pairing.phase == 'failed' %}<p class="alert" role="alert">
+  {% if pairing.error == 'port_busy' %}Порт занят. Для действующего OpenSSH на TCP/22 нужно явно разрешить общий режим на B.
+  {% elif pairing.error == 'shared_configuration' %}Не удалось подтвердить штатный OpenSSH на этом адресе или совместимость его настроек. SSH не изменён.
+  {% elif pairing.error == 'shared_reload' %}Не удалось применить настройки OpenSSH. Восстановлена предыдущая конфигурация.
+  {% elif pairing.error == 'shared_rollback' %}Не удалось подтвердить откат. Проверьте журнал OpenSSH через текущий административный сеанс.
+  {% else %}Операция не подтверждена. Проверьте зависимости, адреса, свободный порт и журнал <code>portal-relay-pair.service</code>.{% endif %}
+ </p>
  {% elif pairing.kind == 'offer' or pairing.kind == 'answer' %}
  <p>{{ 'Приглашение готово: перенесите его на B. Действует один час.' if pairing.kind == 'offer' else 'Ответ готов: перенесите его на A.' }}</p>
  <label>Код обмена <textarea rows="4" readonly spellcheck="false">{{ pairing.ticket }}</textarea></label>
  <label>Отпечаток SHA-256 <input readonly value="{{ pairing.pin }}"></label>
+ {% if pairing.entry %}<p>Идентификатор входа: <code>{{ pairing.entry }}</code></p>{% endif %}
+ {% elif pairing.kind == 'withdrawn' %}<p role="status">Выбранный общий вход отключён. Административный SSH продолжает работать.</p>
  {% elif pairing.kind == 'connected' %}<p role="status">Туннель <code>{{ pairing.id }}</code> зарегистрирован на {{ pairing.interface }}. Доступность показана в списке туннелей.{% if not pairing.policy %} Служба маршрутизации пока не запущена.{% endif %}</p>
  {% else %}<p>Выберите роль этого портала.</p>{% endif %}
 </section>
@@ -29,7 +37,8 @@
   <label>Имя выхода <input name="peer" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" placeholder="b" required></label>
   <label>Исходящий IPv4 A, видимый на B <input name="source" maxlength="15" required></label>
   <label>IPv4 B <input name="target" maxlength="15" required></label>
-  <label>Отдельный TCP-порт на B <input type="number" name="port" value="28222" min="1024" max="65535" required></label>
+  <label>TCP-порт OpenSSH на B <input type="number" name="port" value="22" min="22" max="65535" required></label>
+  <p>Стандартный 22 или отдельный порт 1024–65535. Существующие туннели сохраняют свои порты.</p>
   {{ approval(csrf) }}<button>Создать приглашение</button>
  </form>
 </section>
@@ -38,8 +47,10 @@
   <label>Приглашение с A <textarea rows="3" name="ticket" maxlength="1400" required></textarea></label>
   <label>Отпечаток из панели A <input name="pin" maxlength="64" required></label>
   <label>Локальный IPv4 B (пусто — IPv4 из приглашения) <input name="listen" maxlength="15"></label>
+  <label><input type="checkbox" name="shared_ssh" value="yes"> Использовать действующий OpenSSH на TCP/22</label>
+  <p>Нужно только если порт 22 уже занят штатным OpenSSH на этом адресе. Настройки административного входа не меняются.</p>
   <label><input type="checkbox" name="forward" value="yes"> Разрешить IPv4-пересылку, если она выключена</label>
-  <p>Пересылка — системная настройка для выхода в интернет. Правила существующего firewall не заменяются. Откройте TCP-порт на B только для A.</p>
+  <p>Пересылка нужна для выхода в интернет. Для отдельного входа откройте выбранный порт только для A. Для общего TCP/22 не меняйте правила доступа администраторов: туннель ограничен адресом и ключом A.</p>
   {{ approval(csrf) }}<button>Принять и получить ответ</button>
  </form>
 </section>
@@ -51,6 +62,12 @@
   <label>Клиентский вход для новой политики <select name="scope"><option value="">Не менять</option><option value="wg0">WireGuard</option><option value="awg0">AmneziaWG</option><option value="wg0,awg0">WireGuard и AmneziaWG</option></select></label>
   <p>Настройка связи не включает маршрутизацию пользователей. Включите её отдельно в разделе правил.</p>
   {{ approval(csrf) }}<button>Зарегистрировать выход</button>
+ </form>
+</section>
+<section class="panel"><h2>Отключить общий вход TCP/22</h2>
+ <form method="post" action="{{ url_for('relay_pair_action', action='withdraw') }}">
+  <label>Идентификатор входа <input name="entry" minlength="32" maxlength="32" pattern="[0-9a-f]{32}" required></label>
+  {{ approval(csrf) }}<button>Отключить вход</button>
  </form>
 </section>
 {% endif %}{% endif %}

@@ -2,12 +2,14 @@
 
 from contextlib import ExitStack, contextmanager
 import ctypes
+from hashlib import sha256
 from ipaddress import IPv4Network
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
@@ -29,7 +31,7 @@ def enter(ns):
                 raise OSError(ctypes.get_errno(), "setns")
 
 
-def main():
+def main(port=28222, *, observe_update=False):
     assert os.geteuid() == 0 and socket.gethostname() == "kvn-v5-isolated"
     assert Path("/var/lib/cloud/data/instance-id").read_text().strip() == "kvn-v5-isolated-001"
     name = "pm" + uuid4().hex[:6]
@@ -101,7 +103,7 @@ def main():
             return result
 
         ingress, exit = role(a), role(b)
-        offer = exchange(ingress, "offer", {"peer": name, "source": "192.0.2.1", "target": "192.0.2.2", "port": "28222"})
+        offer = exchange(ingress, "offer", {"peer": name, "source": "192.0.2.1", "target": "192.0.2.2", "port": str(port)})
         with enter(b):
             answer = exchange(exit, "accept", {"ticket": offer["ticket"], "pin": offer["pin"], "listen": "", "forward": "no"})
         accepted = exchange(ingress, "connect", {"peer": name, "ticket": answer["ticket"], "pin": answer["pin"], "scope": "wg0"})
@@ -122,8 +124,39 @@ def main():
                     result = run("ip", "netns", "exec", ns, *argv, check=False)
                     print(ns, result.stdout.decode("utf-8", "replace"), flush=True)
             raise RuntimeError(sent.stdout.decode("utf-8", "replace"))
-        print("Приглашение → ответ → SSH TUN: пакеты дошли через NAT B до отдельной сети.", flush=True)
+        print(f"Приглашение → ответ → SSH TUN/{port}: пакеты дошли через NAT B до отдельной сети.", flush=True)
+        if observe_update:
+            gate = Path("/run/portal-relay-upgrade-e2e")
+            assert gate.is_dir() and gate.stat().st_uid == 0 and gate.stat().st_mode & 0o777 == 0o700
+
+            def snapshot():
+                files = [*sorted(copied), *(root / "keys").rglob("*")]
+                return {str(path): sha256(path.read_bytes()).digest() for path in files if path.is_file()}
+
+            def listener_pid():
+                return run(SYSTEMCTL, "show", "-p", "MainPID", "--value", "portal-relay-" + name + ".service").stdout
+
+            identity = snapshot(), listener_pid()
+            assert int(identity[1]) > 0
+            (gate / "ready").touch(exist_ok=False)
+            deadline = time.monotonic() + 660
+            while not (gate / "applied").exists():
+                assert time.monotonic() < deadline, "Не подтверждено применение архивного обновления"
+                sent = run("ip", "netns", "exec", a, "ping", "-c", "1", "-W", "3", "198.51.100.7", check=False)
+                assert sent.returncode == 0, "Старый туннель прервался во время обновления ядра"
+                time.sleep(2)
+            assert identity == (snapshot(), listener_pid()), "Пакет заменил ключи, службы или процесс старого TUN"
+            assert run(*ping, check=False).returncode == 0
+            assert run("ip", "netns", "exec", a, "ping", "-c", "1", "-W", "3", "198.51.100.7",
+                       check=False).returncode == 0
+            sys.stdout.write("Активный старый TUN сохранил ключи, процесс, порт и сквозной трафик в ходе обновления.\n")
 
 
 if __name__ == "__main__":
-    main()
+    opts = sys.argv[1:]
+    if opts == ["--observe-update"]:
+        main(observe_update=True)
+    elif opts in ([], ["22"], ["28222"]):
+        main(int(opts[0]) if opts else 28222)
+    else:
+        raise SystemExit("Доступны фиксированные тестовые порты 22 или 28222")

@@ -13,19 +13,24 @@ import time
 from v5.core.private_files import private_directory, read_private, write_private
 
 from .relay_pair_setup import LocalSetup, make_key
-from .relay_pairing import (PEER_ID, TTL, fingerprint, invitation, ipv4, parse_invitation,
+from .relay_pairing import (NONCE, PEER_ID, TTL, fingerprint, invitation, ipv4, parse_invitation,
                             parse_response, response, wire)
-from .ssh_tun import validate_port
+from .relay_shared_listener import ListenerError
+from .ssh_tun import STANDARD_PORT, validate_port
 
 _JOB = "portal-relay-pair"
 _LOG = logging.getLogger(__name__)
 PAIR_ROOT = Path("/var/lib/kvn-v5/relay-pairing")
 _SCHEMAS = {"offer": {"peer", "source", "target", "port"}, "accept": {"ticket", "pin", "listen", "forward"},
-            "connect": {"peer", "ticket", "pin", "scope"}}
+            "connect": {"peer", "ticket", "pin", "scope"}, "withdraw": {"entry"}}
 
 
 def validated(action, params):
-    if not isinstance(action, str) or action not in _SCHEMAS or type(params) is not dict or params.keys() != _SCHEMAS[action]:
+    if not isinstance(action, str) or action not in _SCHEMAS or type(params) is not dict:
+        raise ValueError("Некорректное действие мастера")
+    fields = _SCHEMAS[action]
+    optional = {"shared_ssh"} if action == "accept" else set()
+    if not fields <= params.keys() or not params.keys() <= fields | optional:
         raise ValueError("Некорректное действие мастера")
     if any(not isinstance(value, str) or len(value) > (1400 if key == "ticket" else 96) for key, value in params.items()):
         raise ValueError("Параметры мастера превышают лимит")
@@ -38,11 +43,17 @@ def validated(action, params):
             raise ValueError("Неверный TCP-порт")
         validate_port(int(params["port"]))
     elif action == "accept":
-        parse_invitation(params["ticket"], params["pin"])
+        offer = parse_invitation(params["ticket"], params["pin"])
         if params["listen"]:
             ipv4(params["listen"])
         if params["forward"] not in ("yes", "no"):
             raise ValueError("Неверный режим пересылки")
+        mode = params.get("shared_ssh", "no")
+        if mode not in ("yes", "no") or mode == "yes" and offer["port"] != STANDARD_PORT:
+            raise ValueError("Совместное использование SSH поддерживается только на TCP/22")
+    elif action == "withdraw":
+        if not NONCE.fullmatch(params["entry"]):
+            raise ValueError("Некорректный идентификатор входа")
     elif params["scope"] not in ("", "wg0", "awg0", "wg0,awg0"):
         raise ValueError("Неверный клиентский интерфейс")
     return params
@@ -118,10 +129,18 @@ class PairJobs:
             else:
                 if len(accepted) >= 8:
                     raise ValueError("Нет свободных входов")
-                public, tun = self.local.receive(offer, listen=params["listen"], forward=params["forward"] == "yes")
+                shared = params.get("shared_ssh", "no") == "yes"
+                public, tun = self.local.receive(offer, listen=params["listen"], forward=params["forward"] == "yes",
+                                                 shared_ssh=shared)
                 reply = response(offer, public, tun)
                 accepted[offer["id"]] = reply
-            result = {"kind": "answer", "ticket": wire(reply), "pin": fingerprint(reply["key"])}
+            result = {"kind": "answer", "ticket": wire(reply), "pin": fingerprint(reply["key"]), "entry": offer["id"]}
+        elif action == "withdraw":
+            ident = params["entry"]
+            if not self.local.withdraw_shared(ident):
+                raise ValueError("Общий вход SSH TUN не найден")
+            accepted.pop(ident, None)
+            result = {"kind": "withdrawn"}
         else:
             peer = params["peer"]
             item = drafts.get(peer)
@@ -147,6 +166,9 @@ class PairJobs:
         except subprocess.CalledProcessError as exc:
             _LOG.warning("Мастер %s: команда %s закончилась с кодом %s", job["action"], Path(exc.cmd[0]).name, exc.returncode)
             result = {"phase": "failed", "error": "system"}
+        except ListenerError as exc:
+            _LOG.warning("Мастер %s: вход отклонён (%s)", job["action"], exc.code)
+            result = {"phase": "failed", "error": exc.code}
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             _LOG.warning("Мастер %s: операция отклонена (%s)", job["action"], type(exc).__name__)
             result = {"phase": "failed", "error": "rejected"}
@@ -155,7 +177,9 @@ class PairJobs:
             (self.root / "request.json").unlink(missing_ok=True)
 
     def enqueue_background(self, action, params, *, launch=None):
-        start = launch if launch is not None else schedule
+        validated(action, params)
+        shared = action == "withdraw" or action == "accept" and params.get("shared_ssh") == "yes"
+        start = launch if launch is not None else lambda: schedule(shared=shared)
 
         def run_job():
             try:
@@ -169,14 +193,15 @@ class PairJobs:
         return self.enqueue(action, params, launch=lambda: Thread(target=run_job, daemon=True, name=_JOB).start())
 
 
-def schedule():
+def schedule(*, shared=False):
     if Path("/usr/local/lib/.kvn-v5-core/pending").exists():
         raise ValueError("Сначала завершите обновление портала")
-    options = ("UMask=0077", "ProtectSystem=strict", "ReadWritePaths=/etc /var/lib", "ReadOnlyPaths=/etc/ssh", "ProtectHome=yes",
+    writable = "/etc /var/lib" + (" /etc/ssh/sshd_config.d" if shared else "")
+    options = ("UMask=0077", "ProtectSystem=strict", f"ReadWritePaths={writable}", "ReadOnlyPaths=/etc/ssh", "ProtectHome=yes",
                "ProtectKernelModules=yes", "ProtectControlGroups=yes", "NoNewPrivileges=yes", "PrivateTmp=yes",
                "InaccessiblePaths=-/run/docker.sock -/run/containerd/containerd.sock", "RuntimeMaxSec=180s",
                "MemoryMax=128M",
-               "CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE",
+               "CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE",
                "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK")
     command = ("/usr/bin/systemd-run", "--quiet", "--no-block", "--collect", f"--unit={_JOB}",
                "--working-directory=/usr/local/lib/kvn-v5", *(part for item in options for part in ("-p", item)),

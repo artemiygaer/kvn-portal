@@ -1,5 +1,6 @@
 """Применение проверенного приглашения к локальным, выделенным службам SSH TUN."""
 
+import errno
 from ipaddress import IPv4Network
 import json
 import os
@@ -14,7 +15,8 @@ from v5.core.private_files import read_private, write_private
 
 from .relay_control import ENROLLMENT, enrollment
 from .relay_pairing import ipv4
-from .ssh_tun import SSHD, TunnelClient, TunnelGrant, authorized_keys, client_unit, ed25519, server_config
+from .relay_shared_listener import GrantRef, ListenerError, SharedListener
+from .ssh_tun import SSHD, STANDARD_PORT, TunnelClient, TunnelGrant, authorized_keys, client_unit, ed25519, server_config
 
 USER = "portal-relay"
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -107,8 +109,9 @@ def firewall(tun, other, local, *, uplink=None):
 
 class LocalSetup:
     def __init__(self, *, command=run, base=Path("/var/lib/portal-relay"), unit_dir=Path("/etc/systemd/system"),
-                 config=ENROLLMENT):
+                 config=ENROLLMENT, shared_listener=None):
         self.run, self.base, self.unit_dir, self.config = command, base, unit_dir, config
+        self.shared = shared_listener if shared_listener is not None else SharedListener(base, command=command)
 
     def account(self):
         owned_dir(self.base, 0o755)
@@ -147,25 +150,33 @@ class LocalSetup:
         if not all(Path(path).is_file() for path in (SSHD, "/usr/bin/ssh", "/usr/bin/ping", "/usr/sbin/nft", "/usr/sbin/ip")):
             raise ValueError("Требуются openssh-server, iproute2, iputils-ping и nftables")
 
-    def provision_network(self, name, tun, local, other, private, *, uplink=None):
+    def provision_network(self, name, tun, local, other, private, *, uplink=None, persistent=False):
         rules = "filter.nft"
         install_file(private / rules, firewall(tun, other, local, uplink=uplink), 0o600)
         self.run("/usr/sbin/nft", "-c", "-f", str(private / rules))
         unit, content, deps = net_units(name, tun, local, private, rules)
+        if persistent:
+            content += b"\n[Install]\nWantedBy=multi-user.target\n"
         install_file(self.unit_dir / unit, content)
         return deps
 
-    def receive(self, offer, *, listen, forward):
+    def receive(self, offer, *, listen, forward, shared_ssh=False):
         self.preflight()
-        self.account()
         name = "in-" + offer["id"][:12]
-        tun = self.tun(offer["network"])
-        other, local = map(str, IPv4Network(offer["network"]).hosts())
-        private = self.base / "private" / name
-        owned_dir(private, 0o700)
         address = ipv4(listen or offer["to"])
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-            listener.bind((address, offer["port"]))
+        if shared_ssh:
+            if offer["port"] != STANDARD_PORT:
+                raise ListenerError("shared_configuration")
+            row = GrantRef(offer["id"], address, offer["from"])
+            self.shared.preflight(row, USER)
+        else:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+                try:
+                    listener.bind((address, offer["port"]))
+                except OSError as exc:
+                    if exc.errno == errno.EADDRINUSE:
+                        raise ListenerError("port_busy") from None
+                    raise
         routes = json.loads(self.run("/usr/sbin/ip", "-j", "-4", "route", "show", "default").stdout)
         unique = {row.get("dev") for row in routes}
         if len(unique) != 1:
@@ -173,6 +184,44 @@ class LocalSetup:
         uplink = unique.pop()
         if not isinstance(uplink, str) or not UPLINK.fullmatch(uplink) or uplink.startswith("tun") or uplink == "lo":
             raise ValueError("Не определён внешний интерфейс")
+        self.account()
+        tun = self.tun(offer["network"])
+        other, local = map(str, IPv4Network(offer["network"]).hosts())
+        private = self.base / "private" / name
+        owned_dir(private, 0o700)
+        if shared_ssh:
+            public = self._receive_shared(row, offer["key"], tun, local, other, private, uplink)
+        else:
+            public = self._receive_dedicated(offer, address, name, tun, local, other, private, uplink)
+        if forward and Path("/proc/sys/net/ipv4/ip_forward").read_text().strip() == "0":
+            try:
+                self.run(SYSTEMCTL, "enable", "--now", "kvn-v5-forwarding.service", timeout=22)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                if shared_ssh:
+                    self.withdraw_shared(row.id)
+                raise
+        return public, tun
+
+    def _receive_shared(self, row, remote_key, tun, local, other, private, uplink):
+        unit = f"portal-relay-net-{row.name}.service"
+        keys = self.shared.keys_path(row)
+        unit_path = self.unit_dir / unit
+        if os.path.lexists(keys) or os.path.lexists(unit_path):
+            raise ListenerError("shared_configuration")
+        install_file(keys, authorized_keys((TunnelGrant(row.source, tun, remote_key),)))
+        try:
+            self.provision_network(row.name, tun, local, other, private, uplink=uplink, persistent=True)
+            self.run(SYSTEMCTL, "daemon-reload")
+            self.run(SYSTEMCTL, "enable", "--now", unit, timeout=38)
+            return self.shared.add(row, USER)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.run(SYSTEMCTL, "disable", "--now", unit, check=False, timeout=22)
+            unit_path.unlink(missing_ok=True)
+            keys.unlink(missing_ok=True)
+            self.run(SYSTEMCTL, "daemon-reload", check=False)
+            raise
+
+    def _receive_dedicated(self, offer, address, name, tun, local, other, private, uplink):
         host = private / "host"
         public = make_key(host, self.run)
         keys = self.base / (name + ".authorized_keys")
@@ -188,9 +237,18 @@ class LocalSetup:
             "[Install]\nWantedBy=multi-user.target\n").encode("utf-8"))
         self.run(SYSTEMCTL, "daemon-reload")
         self.run(SYSTEMCTL, "enable", "--now", unit, timeout=38)
-        if forward and Path("/proc/sys/net/ipv4/ip_forward").read_text().strip() == "0":
-            self.run(SYSTEMCTL, "enable", "--now", "kvn-v5-forwarding.service", timeout=22)
-        return public, tun
+        return public
+
+    def withdraw_shared(self, ident):
+        row = self.shared.remove(ident, USER)
+        if row is None:
+            return False
+        unit = f"portal-relay-net-{row.name}.service"
+        self.run(SYSTEMCTL, "disable", "--now", unit, timeout=22)
+        (self.unit_dir / unit).unlink()
+        self.shared.keys_path(row).unlink(missing_ok=True)
+        self.run(SYSTEMCTL, "daemon-reload")
+        return True
 
     def connect(self, peer_id, offer, reply, identity, scope):
         self.preflight()

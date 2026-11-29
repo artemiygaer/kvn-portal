@@ -9,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from v5.core.credentials import hash_admin_password
-from v5.core.network.relay_pair_jobs import PairJobs
+from v5.core.network.relay_pair_jobs import PairJobs, validated
 from v5.core.network.relay_pair_setup import firewall
 from v5.core.network.relay_pairing import fingerprint, invitation, parse_invitation, parse_response, response, wire
 from v5.portal.app import create_app
@@ -66,6 +66,21 @@ class PairingTests(TestCase):
         for blocked in (21, 443, 844):
             with self.assertRaises(ValueError):
                 invitation(key(2), "192.0.2.1", "192.0.2.2", blocked, clock=lambda: 100)
+
+    def test_share_is_explicit_and_restricted_to_standard_port(self):
+        for port in (22, 28222):
+            offer = invitation(key(1), "192.0.2.1", "192.0.2.2", port)
+            fields = {"ticket": wire(offer), "pin": fingerprint(key(1)), "listen": "", "forward": "no"}
+            self.assertEqual(validated("accept", fields), fields)
+            selected = {**fields, "shared_ssh": "yes"}
+            if port == 22:
+                self.assertEqual(validated("accept", selected), selected)
+            else:
+                with self.assertRaises(ValueError):
+                    validated("accept", selected)
+        for value in ("../../anything", "a" * 33, "A" * 32):
+            with self.assertRaises(ValueError):
+                validated("withdraw", {"entry": value})
 
     def test_async_exchange_does_not_repeat_accept_or_connect(self):
         with TemporaryDirectory() as directory:

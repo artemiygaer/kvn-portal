@@ -24,8 +24,9 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *, pairi
             return redirect(url_for("login"), code=303)
         require_csrf()
         keys = {"offer": ("peer", "source", "target", "port"),
-                "accept": ("ticket", "pin", "listen", "forward"),
-                "connect": ("peer", "ticket", "pin", "scope")}.get(action)
+                "accept": ("ticket", "pin", "listen", "forward", "shared_ssh"),
+                "connect": ("peer", "ticket", "pin", "scope"),
+                "withdraw": ("entry",)}.get(action)
         if keys is None:
             abort(404)
         if request.form.get("confirm") != "yes":
@@ -34,7 +35,8 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *, pairi
             flash("Пароль администратора не принят.", "error")
         else:
             try:
-                fields = {key: request.form.get(key, "no" if key == "forward" else "").strip() for key in keys}
+                fields = {key: request.form.get(key, "no" if key in ("forward", "shared_ssh") else "").strip()
+                          for key in keys}
                 pairing_client.relay_pair_start(action, fields)
                 flash("Операция поставлена в очередь. Обновите состояние через несколько секунд.")
             except AgentRejected:
