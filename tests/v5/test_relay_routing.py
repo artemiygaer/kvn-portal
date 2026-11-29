@@ -8,7 +8,8 @@ import unittest
 
 from v5.core.network.relay_nft import ClientScope, compile_policy, select_egress, tables
 from v5.core.network.relay_policy import A, BLOCK, ExitGroup, Policy, Rule, domain
-from v5.core.network.ssh_tun import TunnelClient, TunnelGrant, authorized_keys, client_unit, server_config
+from v5.core.network.ssh_tun import (TunnelClient, TunnelGrant, authorized_keys, client_unit, server_config,
+                                     shared_listener_config)
 
 
 def _key(seed=7):
@@ -76,6 +77,20 @@ class PolicyTests(unittest.TestCase):
 
 
 class SSHTests(unittest.TestCase):
+    def test_shared_listener_limits_the_exact_tunnel_account_and_port(self):
+        config = shared_listener_config(addresses=("192.0.2.2",), user="portal-tunnel",
+                                        keys_file="/var/lib/portal-relay/authorized_keys")
+        self.assertEqual(config.splitlines()[0],
+                         b"Match User portal-tunnel LocalAddress 192.0.2.2 LocalPort 22")
+        self.assertEqual(config.splitlines()[-1], b"Match all")
+        for rule in (b"MaxSessions 0", b"AuthorizedKeysCommand none", b"PermitTunnel point-to-point",
+                     b"AllowTcpForwarding no", b"AllowAgentForwarding no", b"PasswordAuthentication no"):
+            self.assertIn(b"    " + rule, config.splitlines())
+        for text in (b"\nPort ", b"\nHostKey ", b"\nPermitRootLogin "):
+            self.assertNotIn(text, config)
+        with self.assertRaises(ValueError):
+            shared_listener_config(addresses=("192.0.2.2,*",), user="portal-tunnel", keys_file="/tmp/keys")
+
     def test_standard_port_uses_openssh_known_hosts_syntax(self):
         for address in ("192.0.2.2", "2001:db8::2"):
             client = TunnelClient(address, 22, "portal-tunnel", 40, 41, _key())

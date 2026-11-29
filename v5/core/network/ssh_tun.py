@@ -136,6 +136,40 @@ def server_config(*, address: str, port: int, user: str, host_key: str, keys_fil
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
+def shared_listener_options(keys_file: str) -> dict[str, str]:
+    """Явные ограничения выделенной учётки на уже работающем OpenSSH."""
+    return {
+        "AuthenticationMethods": "publickey",
+        "AuthorizedKeysFile": _path(keys_file),
+        "AuthorizedKeysCommand": "none",
+        "TrustedUserCAKeys": "none",
+        "PubkeyAuthentication": "yes",
+        "PubkeyAcceptedAlgorithms": "ssh-ed25519",
+        "PasswordAuthentication": "no",
+        "KbdInteractiveAuthentication": "no",
+        "PermitTunnel": "point-to-point",
+        "MaxSessions": "0",
+        "PermitTTY": "no",
+        "PermitUserRC": "no",
+        "AllowTcpForwarding": "no",
+        "AllowStreamLocalForwarding": "no",
+        "AllowAgentForwarding": "no",
+        "X11Forwarding": "no",
+        "GatewayPorts": "no",
+    }
+
+
+def shared_listener_config(*, addresses: tuple[str, ...], user: str, keys_file: str) -> bytes:
+    """Drop-in не меняет глобальные порты, ключи хоста или вход администратора."""
+    if not isinstance(addresses, tuple) or not 1 <= len(addresses) <= 8:
+        raise ValueError("Нужен список локальных IP для SSH TUN")
+    normalized = ",".join(sorted({_address(address) for address in addresses}))
+    options = shared_listener_options(keys_file)
+    lines = [f"Match User {_login(user)} LocalAddress {normalized} LocalPort {STANDARD_PORT}",
+             *(f"    {key} {value}" for key, value in options.items()), "Match all"]
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
 def client_unit(client: TunnelClient, *, identity: str, known_hosts: str, local_user: str) -> bytes:
     """Отдельная служба на туннель; активация и создание TUN остаются явными."""
     if not isinstance(client, TunnelClient):
