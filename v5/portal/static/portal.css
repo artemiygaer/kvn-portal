@@ -94,6 +94,16 @@ main { max-width: 72rem; margin: clamp(1.05rem, 3vw, 2rem) auto; padding: 0 clam
 .eyebrow { color: var(--accent); font-size: .85rem; font-weight: 720; margin: 0 0 .3rem; }
 .panel { background: var(--panel); border: 1px solid var(--line); padding: clamp(.85rem, 2vw, 1.2rem); border-radius: .8rem; min-width: 0; }
 .panel + .panel, main > section + section { margin-top: .85rem; }
+.relay-wizard { max-width: 46rem; }
+.relay-wizard-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.relay-transfer { max-width: 38rem; margin-block: .8rem; }
+.relay-transfer textarea { overflow-wrap: anywhere; }
+.relay-transfer button { margin-top: .25rem; }
+.relay-transfer button[hidden] { display: none; }
+.relay-hint { margin: -.25rem 0 .3rem; color: var(--muted); font-size: .92rem; }
+.relay-wizard details { max-width: 100%; border: 1px solid var(--line); border-radius: .5rem; padding: .6rem; }
+.relay-wizard details > * + * { margin-top: .45rem; }
+.relay-wizard details .relay-hint { margin-top: .2rem; }
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .85rem; align-items: stretch; }
 .overview-grid > .panel { margin: 0; }
 .login { max-width: 27rem; margin: clamp(1rem, 5vw, 3rem) auto; }

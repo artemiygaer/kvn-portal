@@ -20,6 +20,7 @@ from .observability.collector import DIRECTORY as OBSERVATION_DIRECTORY
 from .observability.history import History, WINDOWS, summarize
 from .observability.ssh import session_id
 from .network.relay_pair_jobs import PairJobs
+from .network.relay_pairing import PairInputError
 from .packages.manifest import PackageError
 from .packages.status import package_status
 from .site.document import MAX_HTML_BYTES, SiteStore, UnsafeDocument
@@ -166,6 +167,9 @@ class AgentApplication:
                 else:
                     return {"ok": False, "error": "invalid_request"}
                 return {"ok": True, "result": result}
+            except PairInputError as exc:
+                audit.record("core.relay_pair_start", False)
+                return {"ok": False, "error": "relay_pair_" + exc.code}
             except (OSError, ValueError, SubprocessError):
                 if method == "relay.pair_start":
                     audit.record("core.relay_pair_start", False)

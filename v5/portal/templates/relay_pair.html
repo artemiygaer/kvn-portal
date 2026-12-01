@@ -5,70 +5,103 @@
   <label>Пароль администратора <input type="password" name="admin_password" autocomplete="current-password" required></label>
   <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю действие</label>
 {% endmacro %}
+{% macro transfer(title, value, code=false) %}
+  <div class="relay-transfer" data-transfer>
+    {% if code %}<label>{{ title }} <textarea rows="4" readonly spellcheck="false">{{ value }}</textarea></label>
+    {% else %}<label>{{ title }} <input readonly value="{{ value }}"></label>{% endif %}
+    <button class="secondary" type="button" data-copy hidden>Скопировать{% if not code %} отпечаток{% endif %}</button>
+  </div>
+{% endmacro %}
 {% block body %}
-<div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Настройка SSH TUN</h1>
-<p>Обменяйтесь кодами между двумя панелями. Коды содержат только открытые ключи. Сверяйте отпечатки в панелях, куда вошли самостоятельно.</p></div>
-<a class="button secondary" href="{{ url_for('relay_page') }}">К туннелям и правилам</a></div>
-{% for category,message in get_flashed_messages(with_categories=true) %}<p role="status" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ message }}</p>{% endfor %}
-{% if pairing is none %}<p class="alert">Мастер недоступен. Проверьте связь со службой обслуживания.</p>
+<div class="page-heading">
+  <div><p class="eyebrow">Сеть</p><h1>Мастер SSH TUN</h1></div>
+  <a class="button secondary" href="{{ url_for('relay_page') }}">К туннелям и правилам</a>
+</div>
+{% for category, text in get_flashed_messages(with_categories=true) %}
+<p role="alert" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ text }}</p>
+{% endfor %}
+<section class="panel relay-wizard" aria-labelledby="relay-step">
+{% if step == 'choose' %}
+  <h2 id="relay-step">Что нужно сделать на этом узле?</h2>
+  <p>Узел A направляет клиентский трафик, узел B служит выходом в интернет. Для связи используются открытые ключи и настоящий OpenSSH.</p>
+  <div class="relay-wizard-actions">
+    <a class="button" href="{{ url_for('relay_pair_page', step='offer') }}">A · Подключить выход</a>
+    <a class="button secondary" href="{{ url_for('relay_pair_page', step='accept') }}">B · Принять приглашение</a>
+  </div>
+  <p><a href="{{ url_for('relay_pair_page', step='connect') }}">У меня уже есть ответ B</a></p>
+{% elif pairing.phase == 'pending' %}
+  <h2 id="relay-step">Настройка выполняется</h2>
+  <p role="status">Запрос принят. Эта страница не отправляет его повторно.</p>
+  <a class="button secondary" href="{{ refresh }}"{% if automatic %} data-refresh="{{ automatic }}"{% endif %}>Проверить состояние</a>
+{% elif pairing.kind in ('offer', 'answer') %}
+  {% set offer = pairing.kind == 'offer' %}
+  <p class="eyebrow">Шаг {{ '1 из 3 · узел A' if offer else '2 из 3 · узел B' }}</p>
+  <h2 id="relay-step">{{ 'Приглашение готово' if offer else 'Ответ готов' }}</h2>
+  <p>{{ 'Перенесите код и отпечаток на B: «Принять приглашение». Приглашение действует один час.' if offer else 'Вернитесь на A и перенесите туда ответ и отпечаток.' }}</p>
+  {{ transfer('Код приглашения' if offer else 'Код ответа', pairing.ticket, true) }}
+  {{ transfer('Отпечаток SHA-256', pairing.pin) }}
+  <p role="status" data-copy-status></p>
+  {% if offer %}
+  <a class="button" href="{{ url_for('relay_pair_page', step='connect', peer=pairing.peer) }}">На A: подтвердить ответ B</a>
+  {% else %}
+  {% if pairing.entry %}<p>Идентификатор входа B: <code>{{ pairing.entry }}</code></p>{% endif %}
+  <a class="button" href="{{ url_for('relay_page') }}">Завершить на B</a>
+  {% endif %}
+{% elif pairing.kind == 'connected' %}
+  <h2 id="relay-step">Выход зарегистрирован</h2>
+  <p role="status">Выход <code>{{ pairing.id }}</code>, интерфейс <code>{{ pairing.interface }}</code>. Регистрация не включает маршрутизацию: проверьте доступность и настройте правила отдельно.</p>
+  <a class="button" href="{{ url_for('relay_page') }}">К списку туннелей</a>
+{% elif pairing.kind == 'withdrawn' %}
+  <h2 id="relay-step">Вход туннеля отключён</h2>
+  <p role="status">Отключён только выбранный вход. Административный SSH продолжает работать.</p>
+  <a class="button" href="{{ url_for('relay_page') }}">К списку туннелей</a>
+{% elif message and refresh %}
+  <h2 id="relay-step">Настройка не подтверждена</h2>
+  <p class="alert" role="alert">{{ message }}</p>
+  <div class="relay-wizard-actions">
+    <a class="button" href="{{ url_for('relay_pair_page', step=step) }}">Вернуться к форме</a>
+    <a class="button secondary" href="{{ refresh }}">Проверить состояние</a>
+  </div>
 {% else %}
-<section class="panel">
- <div class="section-heading"><h2>Состояние обмена</h2><a class="button secondary" href="{{ url_for('relay_pair_page') }}">Обновить состояние</a></div>
- {% if pairing.phase == 'pending' %}<p role="status">Операция выполняется.</p>
- {% elif pairing.phase == 'failed' %}<p class="alert" role="alert">
-  {% if pairing.error == 'port_busy' %}Порт занят. Для действующего OpenSSH на TCP/22 нужно явно разрешить общий режим на B.
-  {% elif pairing.error == 'shared_configuration' %}Не удалось подтвердить штатный OpenSSH на этом адресе или совместимость его настроек. SSH не изменён.
-  {% elif pairing.error == 'shared_reload' %}Не удалось применить настройки OpenSSH. Восстановлена предыдущая конфигурация.
-  {% elif pairing.error == 'shared_rollback' %}Не удалось подтвердить откат. Проверьте журнал OpenSSH через текущий административный сеанс.
-  {% else %}Операция не подтверждена. Проверьте зависимости, адреса, свободный порт и журнал <code>portal-relay-pair.service</code>.{% endif %}
- </p>
- {% elif pairing.kind == 'offer' or pairing.kind == 'answer' %}
- <p>{{ 'Приглашение готово: перенесите его на B. Действует один час.' if pairing.kind == 'offer' else 'Ответ готов: перенесите его на A.' }}</p>
- <label>Код обмена <textarea rows="4" readonly spellcheck="false">{{ pairing.ticket }}</textarea></label>
- <label>Отпечаток SHA-256 <input readonly value="{{ pairing.pin }}"></label>
- {% if pairing.entry %}<p>Идентификатор входа: <code>{{ pairing.entry }}</code></p>{% endif %}
- {% elif pairing.kind == 'withdrawn' %}<p role="status">Выбранный общий вход отключён. Административный SSH продолжает работать.</p>
- {% elif pairing.kind == 'connected' %}<p role="status">Туннель <code>{{ pairing.id }}</code> зарегистрирован на {{ pairing.interface }}. Доступность показана в списке туннелей.{% if not pairing.policy %} Служба маршрутизации пока не запущена.{% endif %}</p>
- {% else %}<p>Выберите роль этого портала.</p>{% endif %}
+  {% if step != 'withdraw' %}<p class="eyebrow">Шаг {{ {'offer': '1 из 3 · узел A', 'accept': '2 из 3 · узел B', 'connect': '3 из 3 · узел A'}[step] }}</p>{% endif %}
+  <h2 id="relay-step">{{ {'offer': 'Создать приглашение', 'accept': 'Принять приглашение', 'connect': 'Подтвердить ответ B', 'withdraw': 'Отключить общий SSH-вход'}[step] }}</h2>
+  <form method="post" action="{{ url_for('relay_pair_action', action=step) }}">
+    {% if step == 'offer' %}
+    <label>Имя выхода <input name="peer" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" placeholder="b" required></label>
+    <label>Исходящий IPv4 узла A <input name="source" maxlength="15" required aria-describedby="source-hint"></label>
+    <p class="relay-hint" id="source-hint">Если A за NAT, укажите адрес, который видит B.</p>
+    <label>IPv4 узла B <input name="target" maxlength="15" required></label>
+    <label>Порт OpenSSH на B <input type="number" name="port" value="22" min="22" max="65535" required aria-describedby="port-hint"></label>
+    <p class="relay-hint" id="port-hint">Обычно 22. Для отдельного входа доступны порты 1024–65535.</p>
+    {% elif step in ('accept', 'connect') %}
+    {% if step == 'connect' %}
+    <label>Имя выхода из шага 1 <input name="peer" value="{{ peer }}" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" required></label>
+    {% endif %}
+    <label>{{ 'Приглашение с A' if step == 'accept' else 'Ответ с B' }} <textarea rows="3" name="ticket" maxlength="1400" spellcheck="false" required></textarea></label>
+    <label>Отпечаток из панели {{ 'A' if step == 'accept' else 'B' }} <input name="pin" maxlength="64" spellcheck="false" required aria-describedby="pin-hint"></label>
+    <p class="relay-hint" id="pin-hint">Сверьте отпечаток в панели второго узла, открытой самостоятельно. Не доверяйте одному коду обмена.</p>
+    {% if step == 'accept' %}
+    <details>
+      <summary>Сеть на узле B</summary>
+      <label>Локальный IPv4 B <input name="listen" maxlength="15" aria-describedby="listen-hint"></label>
+      <p class="relay-hint" id="listen-hint">Нужен за NAT, если локальный адрес отличается от IPv4 в приглашении.</p>
+      <label><input type="checkbox" name="shared_ssh" value="yes"> Использовать действующий OpenSSH на TCP/22</label>
+      <p class="relay-hint">Выберите, если порт 22 уже занят штатным OpenSSH. Доступ администраторов не меняется.</p>
+      <label><input type="checkbox" name="forward" value="yes"> Разрешить IPv4-пересылку</label>
+      <p class="relay-hint">Нужна для выхода в интернет, если ещё выключена. Отдельный вход откройте только для A.</p>
+    </details>
+    {% endif %}
+    {% else %}
+    <p>Отключается только общий вход туннеля на B, не административный SSH.</p>
+    <label>Идентификатор входа <input name="entry" minlength="32" maxlength="32" pattern="[0-9a-f]{32}" required></label>
+    {% endif %}
+    {{ approval(csrf) }}
+    <button type="submit">{{ {'offer': 'Создать приглашение', 'accept': 'Принять и получить ответ', 'connect': 'Зарегистрировать выход', 'withdraw': 'Отключить вход'}[step] }}</button>
+  </form>
+  <p><a href="{{ url_for('relay_pair_page') }}">Вернуться к выбору роли</a></p>
+{% endif %}
 </section>
-{% if pairing.phase != 'pending' %}
-<section class="panel"><h2>1. На A: создать приглашение</h2>
- <form method="post" action="{{ url_for('relay_pair_action', action='offer') }}">
-  <label>Имя выхода <input name="peer" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" placeholder="b" required></label>
-  <label>Исходящий IPv4 A, видимый на B <input name="source" maxlength="15" required></label>
-  <label>IPv4 B <input name="target" maxlength="15" required></label>
-  <label>TCP-порт OpenSSH на B <input type="number" name="port" value="22" min="22" max="65535" required></label>
-  <p>Стандартный 22 или отдельный порт 1024–65535. Существующие туннели сохраняют свои порты.</p>
-  {{ approval(csrf) }}<button>Создать приглашение</button>
- </form>
-</section>
-<section class="panel"><h2>2. На B: принять приглашение</h2>
- <form method="post" action="{{ url_for('relay_pair_action', action='accept') }}">
-  <label>Приглашение с A <textarea rows="3" name="ticket" maxlength="1400" required></textarea></label>
-  <label>Отпечаток из панели A <input name="pin" maxlength="64" required></label>
-  <label>Локальный IPv4 B (пусто — IPv4 из приглашения) <input name="listen" maxlength="15"></label>
-  <label><input type="checkbox" name="shared_ssh" value="yes"> Использовать действующий OpenSSH на TCP/22</label>
-  <p>Нужно только если порт 22 уже занят штатным OpenSSH на этом адресе. Настройки административного входа не меняются.</p>
-  <label><input type="checkbox" name="forward" value="yes"> Разрешить IPv4-пересылку, если она выключена</label>
-  <p>Пересылка нужна для выхода в интернет. Для отдельного входа откройте выбранный порт только для A. Для общего TCP/22 не меняйте правила доступа администраторов: туннель ограничен адресом и ключом A.</p>
-  {{ approval(csrf) }}<button>Принять и получить ответ</button>
- </form>
-</section>
-<section class="panel"><h2>3. На A: подключить выход</h2>
- <form method="post" action="{{ url_for('relay_pair_action', action='connect') }}">
-  <label>Имя выхода из шага 1 <input name="peer" maxlength="16" pattern="[a-z][a-z0-9-]{0,15}" required></label>
-  <label>Ответ с B <textarea rows="3" name="ticket" maxlength="1400" required></textarea></label>
-  <label>Отпечаток из панели B <input name="pin" maxlength="64" required></label>
-  <label>Клиентский вход для новой политики <select name="scope"><option value="">Не менять</option><option value="wg0">WireGuard</option><option value="awg0">AmneziaWG</option><option value="wg0,awg0">WireGuard и AmneziaWG</option></select></label>
-  <p>Настройка связи не включает маршрутизацию пользователей. Включите её отдельно в разделе правил.</p>
-  {{ approval(csrf) }}<button>Зарегистрировать выход</button>
- </form>
-</section>
-<section class="panel"><h2>Отключить общий вход TCP/22</h2>
- <form method="post" action="{{ url_for('relay_pair_action', action='withdraw') }}">
-  <label>Идентификатор входа <input name="entry" minlength="32" maxlength="32" pattern="[0-9a-f]{32}" required></label>
-  {{ approval(csrf) }}<button>Отключить вход</button>
- </form>
-</section>
-{% endif %}{% endif %}
+{% endblock %}
+{% block scripts %}
+<script defer src="{{ url_for('static', filename='relay-wizard.js') }}" integrity="{{ wizard_integrity }}"></script>
 {% endblock %}

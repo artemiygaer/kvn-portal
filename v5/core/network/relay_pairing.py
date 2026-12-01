@@ -21,6 +21,12 @@ OFFER = {"kind", "id", "created", "from", "to", "port", "network", "key"}
 ANSWER = {"kind", "id", "offer", "tun", "key"}
 
 
+class PairInputError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def ipv4(value):
     if not isinstance(value, str) or len(value) > 15:
         raise ValueError("Нужен IPv4 узла")
@@ -41,7 +47,7 @@ def fingerprint(key):
 
 def _check_fingerprint(key, pin):
     if not isinstance(pin, str) or not pin.isascii() or not hmac.compare_digest(fingerprint(key), pin.strip()):
-        raise ValueError("Отпечаток открытого ключа не совпадает")
+        raise PairInputError("fingerprint", "Отпечаток открытого ключа не совпадает")
 
 
 def _object(source, fields, kind):
@@ -66,7 +72,7 @@ def invitation(key, source, target, port_number, *, clock=time.time):
 def parse_invitation(source, pin, *, clock=time.time):
     result = _object(source, OFFER, "portal-ssh-tun-offer/1")
     if type(result["created"]) is not int or not -120 <= clock() - result["created"] < TTL:
-        raise ValueError("Истёк срок приглашения")
+        raise PairInputError("expired", "Истёк срок приглашения")
     if ipv4(result["from"]) == ipv4(result["to"]):
         raise ValueError("Адреса A и B совпадают")
     validate_port(result["port"])

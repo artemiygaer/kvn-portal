@@ -6,6 +6,7 @@ import json
 import os
 import logging
 from pathlib import Path
+from secrets import token_hex
 import subprocess
 from threading import Thread
 import time
@@ -13,7 +14,7 @@ import time
 from v5.core.private_files import private_directory, read_private, write_private
 
 from .relay_pair_setup import LocalSetup, make_key
-from .relay_pairing import (NONCE, PEER_ID, TTL, fingerprint, invitation, ipv4, parse_invitation,
+from .relay_pairing import (NONCE, PEER_ID, TTL, PairInputError, fingerprint, invitation, ipv4, parse_invitation,
                             parse_response, response, wire)
 from .relay_shared_listener import ListenerError
 from .ssh_tun import STANDARD_PORT, validate_port
@@ -87,9 +88,9 @@ class PairJobs:
         job = self._read("request.json")
         result = self._read("last.json", {})
         if job and self.clock() - job["created"] < 200:
-            return {"phase": "pending"}
+            return {"phase": "pending", "job": job.get("job", "")}
         if job:
-            return {"phase": "failed", "error": "timeout"}
+            return {"phase": "failed", "error": "timeout", "job": job.get("job", "")}
         return result
 
     def enqueue(self, action, params, *, launch):
@@ -98,13 +99,14 @@ class PairJobs:
             previous = self._read("request.json")
             if previous and self.clock() - previous["created"] < 200:
                 raise ValueError("Другая операция уже выполняется")
-            self._write("request.json", {"action": action, "params": params, "created": int(self.clock())})
+            job_id = token_hex(16)
+            self._write("request.json", {"action": action, "params": params, "created": int(self.clock()), "job": job_id})
             try:
                 launch()
             except (OSError, ValueError, subprocess.SubprocessError):
                 (self.root / "request.json").unlink(missing_ok=True)
                 raise
-        return {"queued": True}
+        return {"queued": True, "job": job_id}
 
     def perform(self, action, params):
         validated(action, params)
@@ -115,11 +117,14 @@ class PairJobs:
             item = drafts.get(peer)
             if (item is not None and item.get("connected") is True) or item is None and len(drafts) >= 8:
                 raise ValueError("Имя занято или нет свободных выходов")
-            path = self.root / ("client-" + peer)
-            public = self.key(path)
-            offer = invitation(public, params["source"], params["target"], int(params["port"]), clock=self.clock)
-            drafts[peer] = {"offer": offer, "connected": False}
-            result = {"kind": "offer", "peer": peer, "ticket": wire(offer), "pin": fingerprint(public)}
+            offer = item["offer"] if item else None
+            if (not offer or not 0 <= self.clock() - offer["created"] < TTL
+                    or (offer["from"], offer["to"], offer["port"]) !=
+                    (params["source"], params["target"], int(params["port"]))):
+                public = self.key(self.root / ("client-" + peer))
+                offer = invitation(public, params["source"], params["target"], int(params["port"]), clock=self.clock)
+                drafts[peer] = {"offer": offer, "connected": False}
+            result = {"kind": "offer", "peer": peer, "ticket": wire(offer), "pin": fingerprint(offer["key"])}
         elif action == "accept":
             offer = parse_invitation(params["ticket"], params["pin"], clock=self.clock)
             if offer["id"] in accepted:
@@ -144,7 +149,7 @@ class PairJobs:
         else:
             peer = params["peer"]
             item = drafts.get(peer)
-            if item is None or item["connected"] or self.clock() - item["offer"]["created"] >= TTL:
+            if item is None or item["connected"]:
                 raise ValueError("Нет действующего приглашения")
             reply = parse_response(params["ticket"], params["pin"], item["offer"], clock=self.clock)
             connection = self.local.connect(peer, item["offer"], reply, self.root / ("client-" + peer), params["scope"])
@@ -169,12 +174,16 @@ class PairJobs:
         except ListenerError as exc:
             _LOG.warning("Мастер %s: вход отклонён (%s)", job["action"], exc.code)
             result = {"phase": "failed", "error": exc.code}
+        except PairInputError as exc:
+            result = {"phase": "failed", "error": exc.code}
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             _LOG.warning("Мастер %s: операция отклонена (%s)", job["action"], type(exc).__name__)
             result = {"phase": "failed", "error": "rejected"}
         with self.locked(blocking=True):
-            self._write("last.json", result)
-            (self.root / "request.json").unlink(missing_ok=True)
+            current = self._read("request.json")
+            if current == job:
+                self._write("last.json", {**result, "job": job.get("job", "")})
+                (self.root / "request.json").unlink(missing_ok=True)
 
     def enqueue_background(self, action, params, *, launch=None):
         validated(action, params)
@@ -187,10 +196,20 @@ class PairJobs:
             except (OSError, ValueError, subprocess.SubprocessError):
                 _LOG.warning("Мастер %s: не удалось поставить фоновую задачу", action)
                 with self.locked(blocking=True):
-                    self._write("last.json", {"phase": "failed", "error": "system"})
-                    (self.root / "request.json").unlink(missing_ok=True)
+                    current = self._read("request.json")
+                    if current and current["job"] == queued["job"]:
+                        self._write("last.json", {"phase": "failed", "error": "system", "job": queued["job"]})
+                        (self.root / "request.json").unlink(missing_ok=True)
 
-        return self.enqueue(action, params, launch=lambda: Thread(target=run_job, daemon=True, name=_JOB).start())
+        # enqueue держит блокировку, пока сохраняет запрос и запускает поток.
+        # Передаём ID до запуска: поток может получить ошибку сразу же.
+        queued = {}
+
+        def launch_thread():
+            queued["job"] = self._read("request.json")["job"]
+            Thread(target=run_job, daemon=True, name=_JOB).start()
+
+        return self.enqueue(action, params, launch=launch_thread)
 
 
 def schedule(*, shared=False):

@@ -4,6 +4,7 @@
 <div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Туннели и правила</h1>
 <p>Только выделенные клиентские подключения. Правила применяются сверху вниз. Без совпадения используется первый доступный туннель.</p></div></div>
 <p><a class="button" href="{{ url_for('relay_pair_page') }}">Настроить новый туннель</a></p>
+<p><a href="{{ url_for('relay_pair_page', step='withdraw') }}">Отключить общий SSH-вход туннеля на B</a></p>
 {% for category, message in get_flashed_messages(with_categories=true) %}<p role="status" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ message }}</p>{% endfor %}
 {% if relay is none %}<p class="alert" role="alert">Служба управления недоступна.</p>
 {% elif not relay.enrolled %}<section class="panel"><h2>Туннели не зарегистрированы</h2>

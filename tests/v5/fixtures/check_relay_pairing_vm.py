@@ -31,7 +31,7 @@ def enter(ns):
                 raise OSError(ctypes.get_errno(), "setns")
 
 
-def main(port=28222, *, observe_update=False):
+def main(port=28222, *, observe_update=False, web=False):
     assert os.geteuid() == 0 and socket.gethostname() == "kvn-v5-isolated"
     assert Path("/var/lib/cloud/data/instance-id").read_text().strip() == "kvn-v5-isolated-001"
     name = "pm" + uuid4().hex[:6]
@@ -103,10 +103,17 @@ def main(port=28222, *, observe_update=False):
             return result
 
         ingress, exit = role(a), role(b)
-        offer = exchange(ingress, "offer", {"peer": name, "source": "192.0.2.1", "target": "192.0.2.2", "port": str(port)})
-        with enter(b):
-            answer = exchange(exit, "accept", {"ticket": offer["ticket"], "pin": offer["pin"], "listen": "", "forward": "no"})
-        accepted = exchange(ingress, "connect", {"peer": name, "ticket": answer["ticket"], "pin": answer["pin"], "scope": "wg0"})
+        proposal = {"peer": name, "source": "192.0.2.1", "target": "192.0.2.2", "port": str(port)}
+        if web:
+            from relay_wizard_web import exchange_https
+            offer, accepted = exchange_https(root, a, b, ingress, exit, enter, proposal)
+            saved = json.loads((root / (a + "-config") / "enrollment.json").read_text())
+            assert saved["scope"] == {"interfaces": [], "uids": []}
+        else:
+            offer = exchange(ingress, "offer", proposal)
+            with enter(b):
+                answer = exchange(exit, "accept", {"ticket": offer["ticket"], "pin": offer["pin"], "listen": "", "forward": "no"})
+            accepted = exchange(ingress, "connect", {"peer": name, "ticket": answer["ticket"], "pin": answer["pin"], "scope": "wg0"})
         _, target = map(str, IPv4Network(json.loads(offer["ticket"])["network"]).hosts())
         ping = ("ip", "netns", "exec", a, "ping", "-c", "1", "-W", "1", target)
         for _ in range(15):
@@ -156,6 +163,8 @@ if __name__ == "__main__":
     opts = sys.argv[1:]
     if opts == ["--observe-update"]:
         main(observe_update=True)
+    elif opts == ["--web"]:
+        main(22, web=True)
     elif opts in ([], ["22"], ["28222"]):
         main(int(opts[0]) if opts else 28222)
     else:

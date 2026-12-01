@@ -1,49 +1,106 @@
 """Закрытая страница туннелей и системных правил."""
 
-from flask import abort, flash, redirect, render_template, request, session, url_for
+from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
 
 from v5.core.network.relay_control import parse_rules
+from v5.core.network.relay_pairing import NONCE, PEER_ID
 
 from .rpc import AgentRejected, AgentUnavailable
 
+_ACTIONS = {"offer": ("peer", "source", "target", "port"),
+            "accept": ("ticket", "pin", "listen", "forward", "shared_ssh"),
+            "connect": ("peer", "ticket", "pin", "scope"),
+            "withdraw": ("entry",)}
+_KINDS = {"offer": "offer", "accept": "answer", "connect": "connected", "withdraw": "withdrawn"}
+_INPUT_ERRORS = {
+    "fingerprint": "Отпечаток не совпал. Сверьте его в панели второго узла и попробуйте снова.",
+    "expired": "Час действия приглашения истёк. Создайте новое приглашение на A.",
+}
+_JOB_ERRORS = {
+    **_INPUT_ERRORS,
+    "port_busy": "Порт занят. Если TCP/22 обслуживает штатный OpenSSH, на B явно выберите общий режим.",
+    "shared_configuration": "Не удалось подтвердить настройки OpenSSH для этого адреса. SSH не изменён.",
+    "shared_reload": "Не удалось применить настройки OpenSSH. Предыдущая конфигурация восстановлена.",
+    "shared_rollback": "Не удалось подтвердить откат. Проверьте журнал OpenSSH в текущем сеансе.",
+    "missing": "На сервере не найден необходимый компонент. Проверьте журнал мастера.",
+    "timeout": "Время ожидания истекло. Проверьте журнал мастера и повторите попытку.",
+}
 
-def register_relay(app, client, csrf_token, require_csrf, verify_admin, *, pairing_client):
+
+def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
+                   pairing_client, wizard_csp, wizard_integrity):
     @app.get("/network/relay/pair")
     def relay_pair_page():
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
-        try:
-            status = pairing_client.relay_pair_status()
-        except (AgentRejected, AgentUnavailable, AttributeError):
-            status = None
-        return render_template("relay_pair.html", pairing=status, csrf=csrf_token())
+        step = request.args.get("step", "choose")
+        if step not in {"choose", *_ACTIONS}:
+            abort(404)
+        job = request.args.get("job", "")
+        peer = request.args.get("peer", "")
+        if not PEER_ID.fullmatch(peer):
+            peer = ""
+        status, message, refresh, automatic = {}, None, None, None
+        if step in _ACTIONS and NONCE.fullmatch(job):
+            refresh = url_for("relay_pair_page", step=step, job=job)
+            try:
+                status = pairing_client.relay_pair_status()
+            except AgentUnavailable:
+                status = {}
+                message = "Служба настройки недоступна. Обновите состояние вручную."
+            else:
+                if status.get("job") != job:
+                    status = {}
+                    message = "Результат этой операции больше не хранится."
+                elif status.get("phase") == "pending":
+                    count = request.args.get("poll", "0")
+                    if count.isascii() and count.isdigit() and len(count) <= 2 and int(count) < 40:
+                        automatic = url_for("relay_pair_page", step=step, job=job, poll=int(count) + 1)
+                elif status.get("phase") == "failed":
+                    message = _JOB_ERRORS.get(status.get("error"), "Операция не завершена. Проверьте адреса и журнал мастера.")
+                elif status.get("kind") != _KINDS[step]:
+                    status = {}
+                    message = "Результат относится к другому шагу."
+        result = make_response(render_template(
+            "relay_pair.html", step=step, pairing=status, message=message, peer=peer, refresh=refresh,
+            automatic=automatic, wizard_integrity=wizard_integrity, csrf=csrf_token(),
+        ))
+        result.headers["Content-Security-Policy"] = wizard_csp
+        return result
 
     @app.post("/network/relay/pair/<action>")
     def relay_pair_action(action):
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         require_csrf()
-        keys = {"offer": ("peer", "source", "target", "port"),
-                "accept": ("ticket", "pin", "listen", "forward", "shared_ssh"),
-                "connect": ("peer", "ticket", "pin", "scope"),
-                "withdraw": ("entry",)}.get(action)
+        keys = _ACTIONS.get(action)
         if keys is None:
             abort(404)
         if request.form.get("confirm") != "yes":
             abort(400)
+        job = None
         if not verify_admin(request.form.get("admin_password", "")):
             flash("Пароль администратора не принят.", "error")
         else:
             try:
                 fields = {key: request.form.get(key, "no" if key in ("forward", "shared_ssh") else "").strip()
                           for key in keys}
-                pairing_client.relay_pair_start(action, fields)
-                flash("Операция поставлена в очередь. Обновите состояние через несколько секунд.")
-            except AgentRejected:
-                flash("Операция отклонена. Проверьте данные, отпечаток и состояние мастера.", "error")
+                if action == "connect":
+                    fields["scope"] = ""
+                started = pairing_client.relay_pair_start(action, fields)
+                identifier = started.get("job", "")
+                if isinstance(identifier, str) and NONCE.fullmatch(identifier):
+                    job = identifier
+                else:
+                    flash("Служба не подтвердила постановку задачи. Проверьте её версию или журнал.", "error")
+            except AgentRejected as exc:
+                flash(_INPUT_ERRORS.get(exc.code.removeprefix("relay_pair_"),
+                      "Операция отклонена. Проверьте данные или дождитесь завершения предыдущей операции."), "error")
             except AgentUnavailable:
                 flash("Служба настройки недоступна.", "error")
-        return redirect(url_for("relay_pair_page"), code=303)
+        peer = request.form.get("peer", "") if not job and action == "connect" else ""
+        return redirect(url_for("relay_pair_page", step=action, job=job,
+                                peer=peer if PEER_ID.fullmatch(peer) else None), code=303)
 
     @app.get("/network/relay")
     def relay_page():
