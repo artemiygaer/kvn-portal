@@ -15,7 +15,7 @@ from v5.core.private_files import write_private
 from .geodata import load_ips, load_sites
 from .relay_boot import boot_id
 from .relay_control import RelayStore, enrollment
-from .relay_dns import DNSBook, DNSListener, ManagedDNS
+from .relay_dns import DNSBook, DNSListener, ManagedDNS, dns_available
 from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, tables
 from .relay_switch import KernelSwitch
 from .relay_sources import ActiveSources, prepare_slices, verify_xray_source
@@ -32,14 +32,6 @@ class ObservationLink:
             if self.runtime.dns_token is not self.token:
                 raise ValueError("Поколение DNS сменилось")
             return self.runtime.book.observe(name, addresses, ttl) if self.runtime.book else ttl
-
-
-def _dns_available():
-    try:
-        from dns.message import from_wire
-    except ImportError:
-        return False
-    return callable(from_wire)
 
 
 def command(args, *, check=True):
@@ -119,7 +111,7 @@ class Runtime:
             return None, None, None
         if set(values) != {"listen", "port", "upstream", "sources"} or type(values["sources"]) is not list:
             raise ValueError("Некорректные настройки управляемого DNS")
-        if not _dns_available():
+        if not dns_available():
             raise ValueError("Для управляемого DNS нужен python3-dnspython")
         token = object()
         resolver = ManagedDNS(ObservationLink(self, token), values["upstream"], tuple(values["sources"]))

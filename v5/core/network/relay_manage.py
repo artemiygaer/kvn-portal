@@ -1,6 +1,5 @@
 """Явные административные операции над геобазами и закрытым DNS."""
 
-from importlib.util import find_spec
 from ipaddress import ip_address, ip_network
 import json
 import os
@@ -11,6 +10,7 @@ from v5.core.private_files import read_private, write_private
 
 from .geodata import MAX_DATA
 from .relay_control import RelayStore, enrollment, enrollment_lock
+from .relay_dns import dns_available
 from .relay_geodata import download, publish
 
 MAX_HEADER = 8192
@@ -44,7 +44,7 @@ def dns_settings(form):
 def save_dns(form, *, store=None):
     store = store if store is not None else RelayStore()
     candidate = dns_settings(form) if form is not None else None
-    if candidate is not None and find_spec("dns") is None:
+    if candidate is not None and not dns_available():
         raise ValueError("Для DNS нужен python3-dnspython")
     with enrollment_lock(store.config):
         enrolled = enrollment(store.config)

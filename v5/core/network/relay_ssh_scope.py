@@ -49,16 +49,28 @@ def admin_login(path=PORTAL_ADMIN):
         raise ValueError("Нельзя подтвердить логин администратора") from exc
 
 
+class ScopeUnavailable(ValueError):
+    """Механизм проверки недоступен, это не смена учётной записи."""
+
+
 def _sudo_privilege(name):
     path = "/usr/bin/sudo"
     if not Path(path).exists():
         return False
-    result = subprocess.run((path, "-n", "-l", "-U", name), capture_output=True,
-                            stdin=subprocess.DEVNULL, env=_ENV, timeout=4, check=False)
+    try:
+        result = subprocess.run((path, "-n", "-l", "-U", name), capture_output=True,
+                                stdin=subprocess.DEVNULL, env=_ENV, timeout=4, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ScopeUnavailable("Не удалось проверить sudoers") from exc
     # Debian sudo может вернуть 0, даже если проверяемый пользователь не имеет
     # разрешений. Принимаем только однозначную строку для точного имени.
     refusal = rb"User " + re.escape(name.encode("ascii")) + rb" is not allowed to run sudo on [^\r\n]+\."
-    return result.returncode not in (0, 1) or not re.fullmatch(refusal, (result.stdout + result.stderr).strip())
+    if result.returncode in (0, 1) and re.fullmatch(refusal, (result.stdout + result.stderr).strip()):
+        return False
+    granted = rb"^User " + re.escape(name.encode("ascii")) + rb" may run the following commands on [^\r\n]+:"
+    if result.returncode == 0 and not result.stderr and re.search(granted, result.stdout, re.M | re.ASCII):
+        return True
+    raise ScopeUnavailable("Проверка sudoers не дала однозначного результата")
 
 
 def selections(names, *, accounts=None, administrator=None, direct_sudo=_sudo_privilege):
@@ -79,6 +91,8 @@ def selections(names, *, accounts=None, administrator=None, direct_sudo=_sudo_pr
             entry = registry.account(name, row)
             if registry.status(name) != "active" or direct_sudo(name):
                 raise ValueError
+        except ScopeUnavailable:
+            raise
         except (AccountError, OSError, ValueError, subprocess.SubprocessError) as exc:
             raise ValueError("Нельзя доказать, что SSH-учётка активна и непривилегированна") from exc
         result.append({"login": name, "uid": entry.pw_uid, "mark": row["mark"]})
@@ -114,6 +128,8 @@ def rechecked(rows, **kwargs):
     for row in rows:
         try:
             current, = selections((row["login"],), **kwargs)
+        except ScopeUnavailable:
+            raise
         except ValueError:
             continue
         if current == row:

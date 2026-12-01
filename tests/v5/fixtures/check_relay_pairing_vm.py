@@ -132,6 +132,14 @@ def main(port=28222, *, observe_update=False, web=False, telemetry=False):
                     print(ns, result.stdout.decode("utf-8", "replace"), flush=True)
             raise RuntimeError(sent.stdout.decode("utf-8", "replace"))
         print(f"Приглашение → ответ → SSH TUN/{port}: пакеты дошли через NAT B до отдельной сети.", flush=True)
+        private = "10.113.17.41"
+        run("ip", "-n", ext, "addr", "add", private + "/32", "dev", "lo")
+        probe = ("ping", "-c", "1", "-W", "2", private)
+        assert run("ip", "netns", "exec", b, *probe, check=False).returncode == 0
+        run("ip", "-n", a, "route", "add", private + "/32", "via", target, "dev", accepted["interface"])
+        assert run("ip", "netns", "exec", a, *probe, check=False).returncode != 0
+        sys.stdout.write("B видит приватный узел, пакеты из TUN к нему не проходят.\n")
+        sys.stdout.flush()
         if telemetry:
             from relay_telemetry_vm import verify
             verify(root, a, b, ingress, exit, accepted, ping, sent_target="198.51.100.7")

@@ -197,6 +197,14 @@ class DNSListener:
             server.server_close()
 
 
+def dns_available():
+    try:
+        from dns.message import from_wire
+    except ImportError:
+        return False
+    return callable(from_wire)
+
+
 def serve_dns(resolver: ManagedDNS, *, listen: str, port: int, ready=lambda: None):
     datagrams, streams = bind_dns(lambda: resolver, listen=listen, port=port)
     with datagrams, streams:

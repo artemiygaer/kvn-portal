@@ -80,8 +80,12 @@ class ScopeTests(TestCase):
         response = SimpleNamespace(returncode=0, stdout=b"User carl is not allowed to run sudo on test.\n", stderr=b"")
         with patch.object(scope.Path, "exists", return_value=True), patch.object(scope.subprocess, "run", return_value=response):
             self.assertFalse(scope._sudo_privilege("carl"))
-            self.assertTrue(scope._sudo_privilege("user"))
+            with self.assertRaises(scope.ScopeUnavailable):
+                scope._sudo_privilege("user")
             response.stdout += b"Unexpected warning\n"
+            with self.assertRaises(scope.ScopeUnavailable):
+                scope._sudo_privilege("carl")
+            response.stdout = b"User carl may run the following commands on test:\n    (ALL) ALL\n"
             self.assertTrue(scope._sudo_privilege("carl"))
 
     def test_compile_separates_ssh_and_xray_and_keeps_ipv6_closed(self):
