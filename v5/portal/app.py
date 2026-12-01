@@ -20,6 +20,7 @@ from v5.core.lifecycle import LIFECYCLE_SOCKET
 from v5.core.migration import MAX_MIGRATION_FORM
 from v5.core.maintenance import UPDATE_SOCKET
 from v5.core.maintenance.core_bundle import MAX_BUNDLE
+from v5.core.network.geodata import MAX_DATA as MAX_RELAY_DATA
 from v5.core.maintenance.ssh_accounts import MAX_TRANSFER as MAX_SSH_TRANSFER
 from v5.core.packages import PACKAGE_SOCKET
 from v5.core.packages.manifest import MAX_PACKAGE
@@ -163,6 +164,10 @@ class PortalRequest(Request):
 
     @property
     def max_content_length(self):
+        if self.path == "/network/relay/data/geo":
+            return MAX_RELAY_DATA + 128 * 1024
+        if self.path == "/network/relay":
+            return 12 * 1024
         if self.path == "/settings/tls/import":
             return MAX_CHAIN_BYTES + MAX_KEY_BYTES + 32 * 1024
         if self.path in ("/settings/site/preview", "/settings/site/publish"):

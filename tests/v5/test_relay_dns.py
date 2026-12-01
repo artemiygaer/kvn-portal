@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from importlib.util import find_spec
+from io import BytesIO
 from ipaddress import ip_address
 import json
 import multiprocessing
@@ -9,12 +10,15 @@ from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 from v5.core.network.geodata import GeoDataError, load_ips, load_sites
 from v5.core.network.relay_control import RelayStore, enrollment
-from v5.core.network.relay_geodata import publish
+from v5.core.network.relay_geodata import download, publish
 from v5.core.network.relay_dns import DNSBook, ManagedDNS, serve_dns
+from v5.core.network.relay_manage import dns_settings
 from v5.core.network.relay_policy import A, ExitGroup, Policy, Rule
+from v5.core.network.relay_runtime import Runtime
 from v5.core.private_files import write_private
 
 
@@ -30,6 +34,28 @@ def dat(tag, *rows):
 
 
 class GeoDataTests(unittest.TestCase):
+    def test_remote_base_has_fixed_source_and_tag(self):
+        body = b"fixture database"
+        digest = sha256(body).hexdigest()
+        transport = Mock()
+        transport._open.return_value = BytesIO(body)
+        self.assertEqual(download("geosite", "20261201", digest, transport=transport), body)
+        transport._open.assert_called_once_with(
+            "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/20261201/geosite.dat", binary=True)
+        for invalid in ("../latest", "a%2fb", "..", "https://other.invalid"):
+            with self.assertRaises(ValueError):
+                download("geosite", invalid, digest, transport=transport)
+        self.assertEqual(transport._open.call_count, 1)
+
+    def test_dns_configuration_requires_an_explicit_closed_network(self):
+        settings = {"listen": "10.0.8.1", "upstream": "9.9.9.9", "sources": "10.0.8.0/24", "port": 53}
+        self.assertEqual(dns_settings(settings)["sources"], ["10.0.8.0/24"])
+        for extra in ({"listen": "0.0.0.0"}, {"listen": "203.0.113.1"}, {"sources": "0.0.0.0/0"},
+                      {"sources": "10.0.9.0/24"}, {"upstream": "224.1.1.1"}, {"upstream": "10.0.8.1"},
+                      {"port": True}, {"listen": "127.0.0.1", "sources": "127.0.0.0/8 10.1.0.0/24"}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                dns_settings({**settings, **extra})
+
     def test_parse_cidrs_and_selected_geosite(self):
         raw = dat("RU", field(1, ip_address("192.0.2.0").packed) + field(2, 24),
                   field(1, ip_address("2001:db8::").packed) + field(2, 32))
@@ -155,3 +181,27 @@ class DNSRelayTests(unittest.TestCase):
         finally:
             service.terminate()
             service.join(timeout=5)
+
+    def test_runtime_keeps_bound_listener_after_conflicting_dns_change(self):
+        with socket.socket() as available, socket.socket() as occupied:
+            available.bind(("127.0.0.1", 0))
+            port = available.getsockname()[1]
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen(1)
+            available.close()
+            old = {"listen": "127.0.0.1", "port": port, "upstream": "127.0.0.53",
+                   "sources": ["127.0.0.0/8"]}
+            enrolled = Mock(peers=(), dns=old)
+            runtime = Runtime(Mock(), enrolled)
+            listener, resolver, token = runtime._prepare_dns(old)
+            self.addCleanup(listener.close)
+            runtime._use_dns(listener, resolver, token)
+            with self.assertRaises(OSError):
+                runtime._prepare_dns({**old, "port": occupied.getsockname()[1]})
+            self.assertIs(runtime.dns_listener, listener)
+            current, candidate, new_token = runtime._prepare_dns({**old, "sources": ["127.0.0.0/24"]})
+            self.assertIs(current, listener)
+            runtime._use_dns(current, candidate, new_token)
+            self.assertFalse(candidate.permits("127.1.0.1"))
+            with self.assertRaises(ValueError):
+                resolver.book.observe("example.ru", ("192.0.2.4",), 30)

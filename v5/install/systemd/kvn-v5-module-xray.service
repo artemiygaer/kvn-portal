@@ -1,12 +1,13 @@
 [Unit]
 Description=KVN v5 Xray module
-After=docker.service network-online.target
+After=docker.service network-online.target portal-relay-policy.service
 
 [Service]
 Type=simple
 User=root
 WorkingDirectory=/usr/local/lib/kvn-v5
 Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/python3 -m v5.core.network.relay_boot xray
 ExecStart=/usr/bin/python3 -m v5.modules.xray.worker run
 ExecStop=/usr/bin/python3 -m v5.modules.xray.worker stop
 TimeoutStopSec=25

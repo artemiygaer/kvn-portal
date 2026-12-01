@@ -1,6 +1,6 @@
 [Unit]
 Description=KVN v5 AmneziaWG tunnel
-After=network-online.target
+After=network-online.target portal-relay-policy.service
 
 [Service]
 Type=oneshot
@@ -8,6 +8,7 @@ RemainAfterExit=yes
 User=root
 WorkingDirectory=/usr/local/lib/kvn-v5
 Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/python3 -m v5.core.network.relay_boot amneziawg
 ExecStart=/usr/bin/python3 -m v5.modules.host_tunnel.worker start amneziawg
 ExecStop=/usr/bin/python3 -m v5.modules.host_tunnel.worker stop amneziawg
 TimeoutStartSec=120

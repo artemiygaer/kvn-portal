@@ -23,6 +23,7 @@
   {% else %}<p role="status">Маршрутизация выключена.</p>{% endif %}
   {% if not telemetry or not telemetry.rows %}<ul>{% for peer in relay.peers %}<li><code>{{ peer.id }}</code> — {{ peer.interface }}{% if observation and peer.id in observation.ready %} · {{ 'доступен' if observation.ready[peer.id] else 'не отвечает' }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   <p>GeoIP: {{ relay.geo.get('geoip', 'не задан') }} · GeoSite: {{ relay.geo.get('geosite', 'не задан') }} · управляемый DNS: {{ 'настроен' if relay.dns else 'не задан' }}.</p>
+  <p><a class="button secondary" href="{{ url_for('relay_data_page') }}">Геобазы и закрытый DNS</a></p>
 </section>
 <section class="panel"><h2>Политика клиентов</h2>
   <p><a class="button secondary" href="{{ url_for('relay_sources_page') }}">Клиентские входы и SSH-пользователи</a></p>

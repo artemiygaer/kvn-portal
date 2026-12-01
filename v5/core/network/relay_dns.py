@@ -120,8 +120,9 @@ class ManagedDNS:
         return response.to_wire(max_size=capacity, prefer_truncation=not tcp)
 
 
-def serve_dns(resolver: ManagedDNS, *, listen: str, port: int, ready=lambda: None):
-    """Работать только на выделенном адресе DNS; порт 53 хоста не захватывается по умолчанию."""
+def bind_dns(get_resolver, *, listen: str, port: int, freebind=False):
+    """Занять обе выбранные привязки до смены действующего резолвера."""
+    resolver = get_resolver()
     local = ip_address(listen)
     if (not local.is_private or local.is_unspecified or local.is_multicast or "%" in listen or type(port) is not int
             or not 1 <= port <= 65535 or (str(local), port) == (resolver.upstream, resolver.port)):
@@ -131,17 +132,25 @@ def serve_dns(resolver: ManagedDNS, *, listen: str, port: int, ready=lambda: Non
         address_family = socket.AF_INET if local.version == 4 else socket.AF_INET6
 
         def verify_request(self, request, client_address):
-            return resolver.permits(client_address[0])
+            return get_resolver().permits(client_address[0])
+
+        def server_bind(self):
+            if freebind:
+                # Linux: разрешить привязку до поднятия выделенного интерфейса.
+                level, option = (socket.IPPROTO_IP, 15) if local.version == 4 else (socket.IPPROTO_IPV6, 78)
+                self.socket.setsockopt(level, option, 1)
+            super().server_bind()
 
     class UDP(Scoped, socketserver.UDPServer):
         max_packet_size = 4097
 
     class TCP(Scoped, socketserver.TCPServer):
         request_queue_size = 8
+        allow_reuse_address = True
 
     class UDPHandler(socketserver.BaseRequestHandler):
         def handle(self):
-            payload = resolver.answer(self.request[0], self.client_address[0])
+            payload = get_resolver().answer(self.request[0], self.client_address[0])
             if payload:
                 self.request[1].sendto(payload, self.client_address)
 
@@ -153,13 +162,44 @@ def serve_dns(resolver: ManagedDNS, *, listen: str, port: int, ready=lambda: Non
                 header = self.rfile.read(2)
                 length = struct.unpack("!H", header)[0] if len(header) == 2 else 0
                 if 12 <= length <= 4096:
-                    payload = resolver.answer(self.rfile.read(length), self.client_address[0], tcp=True)
+                    payload = get_resolver().answer(self.rfile.read(length), self.client_address[0], tcp=True)
                     if payload:
                         self.wfile.write(struct.pack("!H", len(payload)) + payload)
             except OSError:
                 pass
 
-    with UDP((str(local), port), UDPHandler) as datagrams, TCP((str(local), port), TCPHandler) as streams:
+    datagrams = UDP((str(local), port), UDPHandler)
+    try:
+        streams = TCP((str(local), port), TCPHandler)
+    except OSError:
+        datagrams.server_close()
+        raise
+    return datagrams, streams
+
+
+class DNSListener:
+    def __init__(self, resolver, *, listen, port):
+        self.resolver = resolver
+        self.endpoint = (listen, port)
+        self.servers = bind_dns(lambda: self.resolver, listen=listen, port=port, freebind=True)
+        self.workers = ()
+
+    def start(self):
+        self.workers = tuple(Thread(target=server.serve_forever, kwargs={"poll_interval": .2},
+                                    daemon=True, name="portal-relay-dns") for server in self.servers)
+        for worker in self.workers:
+            worker.start()
+
+    def close(self):
+        for index, server in enumerate(self.servers):
+            if self.workers and self.workers[index].is_alive():
+                server.shutdown()
+            server.server_close()
+
+
+def serve_dns(resolver: ManagedDNS, *, listen: str, port: int, ready=lambda: None):
+    datagrams, streams = bind_dns(lambda: resolver, listen=listen, port=port)
+    with datagrams, streams:
         worker = Thread(target=datagrams.serve_forever, daemon=True)
         worker.start()
         try:

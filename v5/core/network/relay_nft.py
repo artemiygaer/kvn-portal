@@ -13,6 +13,8 @@ TABLE = "portal_client_routes"
 _OWNER = "portal:client-routes:"
 _PREFIX = f"inet {TABLE}"
 MARK_MASK = "0xff000000"
+GROUP_MARK_RANGE = "0x51000000-0x60000000"
+RELAY_INTERFACES = "{ " + ", ".join(f'"tun{index}"' for index in range(40, 80)) + " }"
 _INTERFACE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", re.ASCII)
 _TUN = re.compile(r"tun[4-7][0-9]", re.ASCII)
 XRAY_CGROUP = "portal.slice/portal-xray.slice"
@@ -122,6 +124,8 @@ def compile_policy(policy: Policy, scope: ClientScope, routes: tuple[RouteTable,
     if scope.interfaces:
         devices = ", ".join(f'"{item}"' for item in scope.interfaces)
         rules.append(f"add rule {_PREFIX} incoming iifname {{ {devices} }} jump select")
+        # Подтверждение выбранного TUN для собственного firewall WG/AWG, до его цепочки forward.
+        commands.append(f"add chain {_PREFIX} transit {{ type filter hook forward priority -10; }}")
     if scope.uids:
         uids = ", ".join(str(uid) for uid in scope.uids)
         rules.append(f"add rule {_PREFIX} local meta skuid {{ {uids} }} jump select")
@@ -170,6 +174,9 @@ def compile_policy(policy: Policy, scope: ClientScope, routes: tuple[RouteTable,
         commands.append(f"add set {_PREFIX} {name} {{ type ifname; size 1; }}")
         condition = f"meta mark & {MARK_MASK} == {route.mark}"
         rules.append(f"add rule {_PREFIX} guard {condition} oifname != @{name} drop")
+        if scope.interfaces:
+            rules.append(f"add rule {_PREFIX} transit iifname {{ {devices} }} ct direction original "
+                         f"{condition} oifname @{name} ct mark set (ct mark & 0x00ffffff) | {route.mark}")
         # Выходной узел принимает только адрес парного конца TUN, не сети клиентов A.
         rules.append(f"add rule {_PREFIX} source {condition} oifname @{name} masquerade")
     return NftPlan(tuple(commands + rules), len(rules), table=TABLE, owner=_OWNER)

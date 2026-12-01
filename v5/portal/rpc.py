@@ -162,6 +162,12 @@ class CoreUpdateClient(HostClient):
     def relay_sources(self, **params) -> dict:
         return self._request("core.relay_sources", params, timeout=65)
 
+    def relay_geo(self, upload=None, **params) -> dict:
+        return self._request("core.relay_geo", params, source=upload, timeout=108)
+
+    def relay_dns(self, form) -> dict:
+        return self._request("core.relay_dns", {"form": form}, timeout=108)
+
     def shell_control(self, action: str) -> dict:
         return self._request("core.shell_control", {"action": action, "confirm": "yes"}, timeout=8)
 

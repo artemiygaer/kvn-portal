@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 
 from v5.core.maintenance.ssh_accounts import ROOT as SSH_ACCOUNTS
+from v5.core.packages.manifest import PackageError
+from v5.core.packages.status import package_status
 from v5.core.private_files import private_directory, write_private
 
 from .relay_control import CLIENT_INTERFACES
@@ -14,6 +16,7 @@ from .relay_ssh_scope import ARMED, PORTAL_ADMIN, SLICE, SLICE_PATH, rechecked
 _SYSTEMCTL = "/usr/bin/systemctl"
 _CGROUPS = Path("/sys/fs/cgroup")
 _DOCKER_SCOPE = re.compile(r"docker-[0-9a-f]{64}\.scope", re.ASCII)
+MODULE_INTERFACES = {"wg0": "wireguard", "awg0": "amneziawg"}
 _IDENTITY_FILES = (Path("/etc/passwd"), Path("/etc/group"), Path("/etc/shadow"), Path("/etc/sudoers"),
                    SSH_ACCOUNTS / "accounts.json", PORTAL_ADMIN)
 
@@ -35,18 +38,36 @@ def identity_stamp():
     return tuple(_signature(path) for path in (*_IDENTITY_FILES, sudoers, *files))
 
 
-def resolve(legacy, clients, identities):
+def installed_modules():
+    try:
+        return {row["module"] for row in package_status()["installed"] if row["module"] in
+                (*MODULE_INTERFACES.values(), "xray")}
+    except PackageError as exc:
+        raise ValueError("Не удалось прочитать реестр установленных модулей") from exc
+
+
+def ensure_module_ownership(clients, installed):
+    declared = {MODULE_INTERFACES[item] for item in clients["interfaces"]}
+    if clients["xray"]:
+        declared.add("xray")
+    if not declared <= installed:
+        raise ValueError("Выбранный модуль не установлен в панели")
+
+
+def resolve(legacy, clients, identities, *, installed=None):
     if clients is None:
         return legacy
     fixed = legacy.uids if legacy else ()
     if clients["xray"] and 65532 in fixed:
         raise ValueError("Широкий ручной UID конфликтует с отдельным источником Xray")
     manual = (item for item in legacy.interfaces if item not in CLIENT_INTERFACES) if legacy else ()
-    interfaces = (*manual, *clients["interfaces"])
+    interfaces = (*manual, *(name for name in clients["interfaces"] if installed is None or
+                             MODULE_INTERFACES[name] in installed))
+    xray = clients["xray"] and (installed is None or "xray" in installed)
     ssh_uids = tuple(item["uid"] for item in identities)
-    if not (interfaces or fixed or ssh_uids or clients["xray"]):
+    if not (interfaces or fixed or ssh_uids or xray):
         return None
-    return ClientScope(interfaces, fixed, ssh_uids, clients["xray"])
+    return ClientScope(interfaces, fixed, ssh_uids, xray)
 
 
 def prepare_slices(scope, run, *, cgroups=_CGROUPS):
@@ -67,7 +88,7 @@ def prepare_slices(scope, run, *, cgroups=_CGROUPS):
 def verify_xray_source(run, *, cgroups=_CGROUPS):
     status = run((_SYSTEMCTL, "is-active", "kvn-v5-module-xray.service"), check=False)
     if status.returncode != 0:
-        if status.stdout.strip() not in (b"inactive", b"failed", b"unknown"):
+        if status.stdout.strip() not in (b"inactive", b"failed", b"unknown", b"activating"):
             raise ValueError("Не подтверждено состояние модуля Xray")
         # Невключённый модуль не даёт пакетов этому источнику.
         return
@@ -77,8 +98,9 @@ def verify_xray_source(run, *, cgroups=_CGROUPS):
 
 
 class ActiveSources:
-    def __init__(self, path=ARMED):
+    def __init__(self, path=ARMED, *, modules=installed_modules):
         self.path = path
+        self.modules = modules
         self.key = None
         self.identities = ()
 
@@ -91,7 +113,8 @@ class ActiveSources:
             self.key = key
         if not state["enabled"]:
             return None, ()
-        return resolve(enrolled.scope, declared, self.identities), self.identities
+        installed = self.modules() if declared and (declared["interfaces"] or declared["xray"]) else None
+        return resolve(enrolled.scope, declared, self.identities, installed=installed), self.identities
 
     def publish(self, identities):
         if identities:

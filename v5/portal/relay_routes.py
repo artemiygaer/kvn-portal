@@ -1,10 +1,12 @@
 """Закрытая страница туннелей и системных правил."""
 
 from datetime import datetime, timezone
+import os
 
 from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
 
 from v5.core.network.relay_control import DEFAULT_RULES, parse_rules
+from v5.core.network.geodata import MAX_DATA
 from v5.core.network.relay_history import PEER_FILTER, WINDOWS
 from v5.core.network.relay_pairing import NONCE, PEER_ID
 
@@ -208,6 +210,58 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             except AgentUnavailable:
                 flash("Источники не сохранены. Проверьте учётки, геобазы и поддержку выделения входов. Прежняя ревизия не заменена.", "error")
         return redirect(url_for("relay_sources_page"), code=303)
+
+    @app.get("/network/relay/data")
+    def relay_data_page():
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        try:
+            relay = client.relay_status()
+        except AgentUnavailable:
+            relay = None
+        return render_template("relay_data.html", relay=relay, csrf=csrf_token())
+
+    @app.post("/network/relay/data/<any(geo,dns):action>")
+    def relay_data_save(action):
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        require_csrf()
+        if request.form.get("confirm") != "yes":
+            abort(400)
+        if not verify_admin(request.form.get("admin_password", "")):
+            flash("Пароль администратора не принят.", "error")
+            return redirect(url_for("relay_data_page"), code=303)
+        try:
+            if action == "geo":
+                source, file = request.form.get("source"), request.files.get("base")
+                if source == "upload" and file:
+                    size = file.stream.seek(0, os.SEEK_END)
+                    file.stream.seek(0)
+                    if not 0 < size <= MAX_DATA:
+                        abort(413)
+                    upload = file.stream
+                elif source == "loyalsoldier" and not file:
+                    size, upload = 0, None
+                else:
+                    raise ValueError
+                client.relay_geo(upload, kind=request.form.get("kind"), source=source, size=size,
+                                 version=request.form.get("version", ""), digest=request.form.get("digest", "").strip())
+                flash("Геобаза прошла проверку SHA-256 и категорий. Обновите сводку, чтобы подтвердить применение.")
+            else:
+                if request.form.get("dns_action") == "disable":
+                    settings = None
+                elif request.form.get("dns_action") == "save":
+                    settings = {key: request.form.get(key, "").strip() for key in ("listen", "upstream", "sources")}
+                    settings["port"] = int(request.form.get("port", ""))
+                else:
+                    raise ValueError
+                client.relay_dns(settings)
+                flash("Настройки DNS сохранены. Обновите сводку, чтобы подтвердить применение.")
+        except (AgentRejected, ValueError):
+            flash("Изменение отклонено: проверьте параметры, SHA-256, категории и требования действующих правил.", "error")
+        except AgentUnavailable:
+            flash("Служба не подтвердила результат. Проверьте состояние перед повтором.", "error")
+        return redirect(url_for("relay_data_page"), code=303)
 
     @app.post("/network/relay")
     def relay_save():

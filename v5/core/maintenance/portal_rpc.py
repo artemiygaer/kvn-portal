@@ -7,6 +7,7 @@ import socket
 import struct
 import subprocess
 import tarfile
+from tempfile import TemporaryFile
 
 from v5.core.contracts import CORE_API_VERSION
 from v5.core import audit
@@ -22,7 +23,9 @@ from .portal_store import LIFETIME, PortalUpdateStore, TICKET, UpdateStoreError
 from .ssh_accounts import MAX_REQUEST as SSH_MAX_REQUEST, SCHEMAS as SSH_SCHEMAS
 from . import release_poll, system_updates
 from v5.core.network.relay_configure import MAX_REQUEST as RELAY_MAX_REQUEST
-from v5.core.network.relay_control import RelayStore, enrollment
+from v5.core.network.geodata import MAX_DATA
+from v5.core.network.relay_control import RelayStore
+from v5.core.network.relay_sources import installed_modules
 from v5.core.network.relay_ssh_scope import admin_login, _protected
 
 SOCKET = "/run/kvn-v5-core-update.sock"
@@ -38,6 +41,8 @@ _METHODS.update({"core.system_status": frozenset(), "core.system_check": frozens
 _METHODS["core.shell_control"] = frozenset({"action", "confirm"})
 _METHODS.update({"core.relay_status": frozenset(),
                  "core.relay_choices": frozenset(),
+                 "core.relay_dns": frozenset({"form"}),
+                 "core.relay_geo": frozenset({"kind", "version", "digest", "size", "source"}),
                  "core.relay_sources": frozenset({"interfaces", "xray", "ssh", "revision"}),
                  "core.relay_preview": frozenset({"address", "name", "revision"}),
                  "core.relay_save": frozenset({"rules", "priority", "enabled", "revision"})})
@@ -64,6 +69,39 @@ def _relay_configure(params, source_edit=None):
     except (OSError, ValueError, subprocess.SubprocessError, PackageError):
         pass
     raise UpdateStoreError("relay_scope_unavailable")
+
+
+def _relay_manage(operation, params, stream):
+    size = params.get("size", 0)
+    if type(size) is not int or not 0 <= size <= MAX_DATA:
+        raise UpdateStoreError("invalid_request")
+    options = ("Type=exec", "RuntimeMaxSec=95s", "UMask=0077", "ProtectSystem=strict", "ProtectHome=yes",
+               "ReadWritePaths=/etc/kvn-v5/relay", "NoNewPrivileges=yes", "PrivateTmp=yes",
+               "ProtectKernelModules=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes",
+               "MemoryMax=180M", "TasksMax=5", "CapabilityBoundingSet=",
+               "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" if params.get("source") == "loyalsoldier"
+               else "PrivateNetwork=yes")
+    command = ("/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--unit=portal-relay-data-save",
+               "--working-directory=/usr/local/lib/kvn-v5", *(part for item in options for part in ("-p", item)),
+               "/usr/bin/python3", "-B", "-m", "v5.core.network.relay_manage")
+    try:
+        with TemporaryFile() as staging:
+            staging.write(json.dumps({**params, "operation": operation}).encode("ascii") + b"\n")
+            remaining = size
+            while remaining:
+                data = stream.read(min(remaining, 65536))
+                if not data:
+                    raise ValueError
+                staging.write(data)
+                remaining -= len(data)
+            if operation == "geo" and stream.read(1):
+                raise ValueError
+            staging.seek(0)
+            result = subprocess.run(command, stdin=staging, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    check=True, timeout=100)
+        return json_object(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError, PackageError):
+        raise UpdateStoreError("relay_data_rejected") from None
 
 
 def _ssh_accounts(action, params):
@@ -222,29 +260,29 @@ class PortalUpdateApplication:
                 or request["params"].keys() != _METHODS[request["method"]]):
             raise UpdateStoreError("invalid_request")
         method, params = request["method"], request["params"]
-        if method != "core.upload" and stream.read(1):
+        if method not in ("core.upload", "core.relay_geo") and stream.read(1):
             raise UpdateStoreError("invalid_request")
         if method == "core.system_status":
             return {**system_updates.status(), "portal_release": release_poll.snapshot(installed_version(self.store.live))}
         if method == "core.relay_status":
             return RelayStore().status()
+        if method in ("core.relay_geo", "core.relay_dns"):
+            return _relay_manage(method.removeprefix("core.relay_"), params, stream)
         if method == "core.relay_choices":
             administrator = admin_login()
             result = self.ssh_accounts("list", {})
             return {"eligible": [row["login"] for row in result["accounts"]
-                                 if row["status"] == "active" and not _protected(row["login"], administrator)]}
+                                 if row["status"] == "active" and not _protected(row["login"], administrator)],
+                    "modules": sorted(installed_modules())}
         if method == "core.relay_sources":
             store = RelayStore()
             current = store.status()
             if not current.get("enrolled") or current["revision"] != params["revision"]:
                 raise UpdateStoreError("relay_invalid")
             sources = {key: params[key] for key in ("interfaces", "xray", "ssh")}
-            enrolled = enrollment(store.config)
-            manual = enrolled and enrolled.scope and (enrolled.scope.uids or
-                      any(item not in ("wg0", "awg0") for item in enrolled.scope.interfaces))
             state = current["settings"]
             return _relay_configure({"rules": state["rules"], "priority": state["priority"], "revision": params["revision"],
-                                     "enabled": bool(state["enabled"] and (manual or any(sources.values())))}, sources)
+                                     "enabled": state["enabled"]}, sources)
         if method == "core.relay_preview":
             try:
                 return RelayStore().preview(**params)

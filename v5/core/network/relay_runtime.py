@@ -7,19 +7,31 @@ import logging
 import os
 import socket
 import subprocess
-from threading import Event, RLock, Thread
+from threading import RLock, Thread
 import time
 
 from v5.core.private_files import write_private
 
 from .geodata import load_ips, load_sites
+from .relay_boot import boot_id
 from .relay_control import RelayStore, enrollment
-from .relay_dns import DNSBook, ManagedDNS, serve_dns
+from .relay_dns import DNSBook, DNSListener, ManagedDNS
 from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, tables
 from .relay_switch import KernelSwitch
 from .relay_sources import ActiveSources, prepare_slices, verify_xray_source
 
 _LOG = logging.getLogger(__name__)
+
+
+class ObservationLink:
+    def __init__(self, runtime, token):
+        self.runtime, self.token = runtime, token
+
+    def observe(self, name, addresses, ttl):
+        with self.runtime.lock:
+            if self.runtime.dns_token is not self.token:
+                raise ValueError("Поколение DNS сменилось")
+            return self.runtime.book.observe(name, addresses, ttl) if self.runtime.book else ttl
 
 
 def _dns_available():
@@ -83,15 +95,15 @@ class Runtime:
         self.lock = RLock()
         self.revision = self.switcher = self.book = self.applied = None
         self.applied_sources = self.applied_geo = self.applied_enrollment = None
-        self.dns_ready = Event()
-        self.dns_thread = None
+        self.dns_listener = self.dns_values = self.dns_token = None
         self.devices = {peer.id: peer.device for peer in enrolled.peers}
         self.last_snapshot = None
         self.last_heartbeat = -30.0
+        self.boot = boot_id()
 
     def _observe(self, revision, ready, active, error=None):
-        doc = {"checked": int(time.time()), "active": active, "ready": ready, "revision": revision,
-               "armed": self.switcher is not None, "error": error}
+        doc = {"checked": int(time.time()), "active": active, "ready": ready, "revision": revision, "boot": self.boot,
+               "armed": self.switcher is not None, "dns": self.dns_listener is not None, "error": error}
         fingerprint = {key: value for key, value in doc.items() if key != "checked"}
         now = time.monotonic()
         if fingerprint == self.last_snapshot and now < self.last_heartbeat + 30:
@@ -99,67 +111,93 @@ class Runtime:
         write_private(self.store.root / "relay-observed.json", json.dumps(doc).encode("ascii"))
         self.last_snapshot, self.last_heartbeat = fingerprint, now
 
-    def observe(self, name, addresses, ttl):
-        with self.lock:
-            return self.book.observe(name, addresses, ttl) if self.book else ttl
-
-    def start_dns(self):
-        values = self.enrolled.dns
-        if values is None or self.dns_thread is not None:
-            return
+    def _prepare_dns(self, values):
+        current = self.dns_listener
+        if values == self.dns_values:
+            return current, current.resolver if current else None, self.dns_token
+        if values is None:
+            return None, None, None
         if set(values) != {"listen", "port", "upstream", "sources"} or type(values["sources"]) is not list:
             raise ValueError("Некорректные настройки управляемого DNS")
         if not _dns_available():
             raise ValueError("Для управляемого DNS нужен python3-dnspython")
-        resolver = ManagedDNS(self, values["upstream"], tuple(values["sources"]))
+        token = object()
+        resolver = ManagedDNS(ObservationLink(self, token), values["upstream"], tuple(values["sources"]))
+        endpoint = (values["listen"], values["port"])
+        if current is None or current.endpoint != endpoint:
+            current = DNSListener(resolver, listen=endpoint[0], port=endpoint[1])
+        elif endpoint == (resolver.upstream, resolver.port):
+            raise ValueError("Резолвер не может пересылать запросы самому себе")
+        return current, resolver, token
 
-        def bind():
-            try:
-                serve_dns(resolver, listen=values["listen"], port=values["port"], ready=self.dns_ready.set)
-            except (OSError, ValueError):
-                _LOG.error("Не удалось запустить закрытый DNS")
-            finally:
-                self.dns_ready.clear()
+    def _use_dns(self, listener, resolver, token):
+        previous = self.dns_listener
+        self.dns_listener, self.dns_token, self.dns_values = listener, token, self.enrolled.dns
+        if listener is not None:
+            listener.resolver = resolver
+            if listener is not previous:
+                listener.start()
+        if previous is not None and previous is not listener:
+            Thread(target=previous.close, name="portal-relay-dns-close", daemon=True).start()
 
-        self.dns_thread = Thread(target=bind, daemon=True, name="portal-relay-dns")
-        self.dns_thread.start()
+    def _prepare_policy(self, state, policy, effective, listener):
+        if not state["enabled"] or effective is None:
+            return empty_policy(), None, None, ()
+        prepare_slices(effective, self.run)
+        if effective.xray:
+            verify_xray_source(self.run)
+        if listener is None and any(rule.enabled and (rule.suffixes or rule.geosite) for rule in policy.rules):
+            raise ValueError("Служба DNS не активна")
+        reuse = (self.switcher is not None and self.applied.rules == policy.rules
+                 and self.applied_sources == effective and self.applied_geo == self.enrolled.geo
+                 and self.dns_values == self.enrolled.dns)
+        if reuse:
+            plan = self.switcher.compiled
+            return None, KernelSwitch(policy, self.devices, plan, nft=self.nft, ip=self.run), self.book, ()
+        ips = self.store.data(self.enrolled, policy, "geoip", load_ips)
+        sites = self.store.data(self.enrolled, policy, "geosite", load_sites)
+        blocked = tables(policy, self.devices, {})
+        plan = compile_policy(policy, effective, blocked, ips)
+        book = DNSBook(policy, sites, self.nft.update_egress)
+        return plan, KernelSwitch(policy, self.devices, plan, nft=self.nft, ip=self.run), book, blocked
 
     def apply(self, state, policy, revision, effective, identities):
         with self.lock:
-            if state["enabled"] and effective is not None:
-                prepare_slices(effective, self.run)
-                if effective.xray:
-                    verify_xray_source(self.run)
-                if any(rule.suffixes or rule.geosite for rule in policy.rules if rule.enabled) and not self.dns_ready.is_set():
-                    raise ValueError("Служба DNS не активна")
-                if (self.switcher is not None and self.applied.rules == policy.rules
-                        and self.applied_sources == effective and self.applied_geo == self.enrolled.geo):
-                    plan = self.switcher.compiled
-                else:
-                    ips = self.store.data(self.enrolled, policy, "geoip", load_ips)
-                    sites = self.store.data(self.enrolled, policy, "geosite", load_sites)
-                    blocked = tables(policy, self.devices, {})
-                    plan = compile_policy(policy, effective, blocked, ips)
+            listener, resolver, token = self._prepare_dns(self.enrolled.dns)
+            previous = self.switcher
+            replaced = False
+            try:
+                plan, switcher, book, blocked = self._prepare_policy(state, policy, effective, listener)
+                if plan is not None:
                     self.nft.apply_compiled(plan, check_only=True)
+                    if previous is not None:
+                        previous.active = None
                     for route in blocked:
                         for family in (4, 6):
                             reserve(route, family, self.devices.values(), run=self.run)
                             self.run(route.select(family))
                     self.nft.apply_compiled(plan)
-                    self.book = DNSBook(policy, sites, self.nft.update_egress)
-                self.switcher = KernelSwitch(policy, self.devices, plan, nft=self.nft, ip=self.run)
-            else:
-                self.nft.apply_compiled(empty_policy())
-                self.switcher = self.book = None
-            if "clients" in state or self.applied_sources is not None and self.applied_sources.ssh_uids:
-                self.sources.publish(identities)
+                    replaced = True
+                if "clients" in state or self.applied_sources is not None and self.applied_sources.ssh_uids:
+                    self.sources.publish(identities)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                if listener is not None and listener is not self.dns_listener:
+                    listener.close()
+                if replaced and self.applied is not None:
+                    self.nft.apply_compiled(previous.compiled if previous else empty_policy())
+                # Сохранённые в памяти DNS-наборы не считаются загруженными после отката nft.
+                if replaced and self.book is not None:
+                    self.book.learned.clear()
+                raise
+            self.switcher, self.book = switcher, book
+            self._use_dns(listener, resolver, token)
+            self.revision, self.applied = revision, policy
+            self.applied_sources, self.applied_geo = effective, self.enrolled.geo
+            self.applied_enrollment = self.enrolled
             selected = set(state["priority"].replace(",", " ").split())
             for peer in self.enrolled.peers:
                 self.run(("/usr/bin/systemctl", "--no-block", "start" if peer.id in selected else "stop", peer.unit),
                          check=False)
-            self.revision, self.applied = revision, policy
-            self.applied_sources, self.applied_geo = effective, self.enrolled.geo
-            self.applied_enrollment = self.enrolled
 
     def tick(self):
         enrolled = enrollment(self.store.config)
@@ -210,7 +248,6 @@ def main():
     if cfg is None:
         raise SystemExit("Маршрутизация не зарегистрирована")
     runtime = Runtime(store, cfg)
-    runtime.start_dns()
     notified = False
     while True:
         try:

@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}Геобазы и закрытый DNS{% endblock %}
+{% macro confirm(csrf) %}
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Пароль администратора <input name="admin_password" type="password" autocomplete="current-password" required></label>
+  <label><input name="confirm" type="checkbox" value="yes" required> Подтверждаю изменение</label>
+{% endmacro %}
+{% block body %}
+<div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Геобазы и закрытый DNS</h1>
+<p>Панель не меняет системный DNS хоста. Резолвер предназначен для выделенных клиентских сетей.</p></div>
+<a class="button secondary" href="{{ url_for('relay_page') }}">К туннелям и правилам</a></div>
+{% for category,message in get_flashed_messages(with_categories=true) %}
+<p class="{{ 'alert' if category == 'error' else 'badge' }}" role="status">{{ message }}</p>
+{% endfor %}
+{% if relay and relay.enrolled %}
+<section class="panel">
+  <h2>Геобазы</h2>
+  {% for kind in ('geoip', 'geosite') %}
+    {% set item = relay.geo_details.get(kind) %}
+    <p><strong>{{ kind }}</strong>: {% if item %}{{ item.version }} · {{ {
+      'loyalsoldier': 'Loyalsoldier на GitHub', 'upload': 'локальный файл', 'legacy': 'прежняя установка'
+    }.get(item.source|default('legacy')) }} · <code class="break-word">{{ item.sha256 }}</code>{% else %}не установлена{% endif %}</p>
+  {% endfor %}
+  <p>Допустим <code>.dat</code> до 32 МиБ. Контрольная сумма обязательна для обоих источников; возьмите её из доверенного канала. Для RU-пресета нужны категории <code>RU</code> и <code>category-ru</code>.</p>
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('relay_data_save', action='geo') }}">
+    <label>База <select name="kind"><option value="geoip">GeoIP</option><option value="geosite">GeoSite</option></select></label>
+    <label>Источник <select name="source"><option value="upload">Загрузить .dat</option><option value="loyalsoldier">Loyalsoldier на GitHub</option></select></label>
+    <label>Файл для локальной загрузки <input type="file" name="base" accept=".dat"></label>
+    <label>Версия или точный тег GitHub <input name="version" maxlength="64" required></label>
+    <label>SHA-256 <input name="digest" maxlength="64" pattern="[0-9a-f]{64}" required spellcheck="false"></label>
+    {{ confirm(csrf) }}<button>Проверить и сохранить геобазу</button>
+  </form>
+</section>
+{% set dns = relay.dns_settings or {} %}
+<section class="panel">
+  <h2>Управляемый DNS</h2>
+  {% if dns %}<p role="status">{{ 'Резолвер подтверждён' if relay.observed and relay.observed.dns and not relay.observed.error else 'Настройки записаны, состояние резолвера не подтверждено' }}.</p>{% endif %}
+  <p>Укажите адрес внутри разрешённой приватной подсети, например адрес интерфейса WireGuard. Пропишите его в настройках DNS клиентов, которым нужны доменные правила. Внешние запросы не обслуживаются.</p>
+  <form method="post" action="{{ url_for('relay_data_save', action='dns') }}">
+    <label>Адрес резолвера <input name="listen" value="{{ dns.get('listen', '') }}" maxlength="45" placeholder="10.88.0.1"></label>
+    <label>Порт <input type="number" name="port" min="1" max="65535" value="{{ dns.get('port', 53) }}"></label>
+    <label>Вышестоящий DNS, IP <input name="upstream" value="{{ dns.get('upstream', '') }}" maxlength="45"></label>
+    <label>Допустимые сети (CIDR) <textarea name="sources" rows="2" maxlength="1024" placeholder="10.88.0.0/24">{{ dns.get('sources', [])|join(' ') }}</textarea></label>
+    {{ confirm(csrf) }}
+    <div class="relay-wizard-actions">
+      <button name="dns_action" value="save">Сохранить DNS</button>
+      {% if dns %}<button class="secondary" name="dns_action" value="disable">Отключить DNS</button>{% endif %}
+    </div>
+  </form>
+</section>
+{% else %}<p role="status">Сначала зарегистрируйте исходящий туннель. Если он уже настроен, проверьте службу управления.</p>{% endif %}
+{% endblock %}

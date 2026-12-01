@@ -251,6 +251,9 @@ class TunnelProfileTests(unittest.TestCase):
         self.assertIn(b'iifname "wg0" drop', local.batch(None))
         full = awg.compile(replace(self.awg, egress="ens3"))
         self.assertIn(b'iifname "awg0" oifname "ens3" ip saddr 10.66.66.0/24 masquerade', full.batch(None))
+        self.assertIn(b'ct direction original ct mark & 0xff000000 0x51000000-0x60000000 accept', full.batch(None))
+        self.assertIn(b'ct direction reply ct state established,related ct mark', full.batch(None))
+        self.assertNotIn(b'ct mark', local.batch(None))
         self.assertNotIn(b"wireguard", full.batch(None))
         self.assertEqual(awg.compile(None).batch(17), b"delete table inet handle 17\n")
         with self.assertRaisesRegex(NetworkConflict, "invalid_nft_owner"):

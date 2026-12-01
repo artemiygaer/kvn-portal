@@ -9,17 +9,20 @@
 {% endfor %}
 {% if relay and relay.enrolled %}
 {% set selected = relay.settings.get('clients', {'interfaces': relay.legacy_interfaces, 'xray': false, 'ssh': []}) %}
+{% set modules = choices.get('modules', []) %}
 <section class="panel">
   <h2>На кого действуют правила</h2>
   <form method="post" action="{{ url_for('relay_sources_save') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ relay.revision }}">
     <fieldset><legend>Входы модулей</legend>
-      <label><input type="checkbox" name="interfaces" value="wg0"{% if 'wg0' in selected.interfaces %} checked{% endif %}> WireGuard</label>
-      <label><input type="checkbox" name="interfaces" value="awg0"{% if 'awg0' in selected.interfaces %} checked{% endif %}> AmneziaWG</label>
-      <label><input type="checkbox" name="xray" value="yes"{% if selected.xray %} checked{% endif %}> Xray</label>
+      {% for id, label, name, value in [('wireguard', 'WireGuard', 'interfaces', 'wg0'), ('amneziawg', 'AmneziaWG', 'interfaces', 'awg0'), ('xray', 'Xray', 'xray', 'yes')] %}
+      {% set checked = selected.xray if id == 'xray' else value in selected.interfaces %}
+      <label><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% elif id not in modules %} disabled{% endif %}> {{ label }}{% if id not in modules %} <small>— не установлен</small>{% endif %}</label>
+      {% endfor %}
     </fieldset>
     <fieldset><legend>SSH-пользователи</legend>
       <p>Выбор действует после нового входа по SSH, включая разрешённое сервером TCP-перенаправление. Фоновые процессы того же пользователя не затрагиваются.</p>
+      <p>Если убрать все входы, правила останутся сохранены, но перестанут применяться.</p>
       {% for login in choices.get('eligible', []) %}
       <label><input type="checkbox" name="ssh" value="{{ login }}"{% if login in selected.ssh %} checked{% endif %}> {{ login }}</label>
       {% else %}<p>Нет доступных SSH-учёток, созданных в панели.</p>{% endfor %}

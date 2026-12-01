@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 
 from v5.core.network.plan import NetworkPlan, SITE_BACKEND_PORT
+from v5.core.network.geodata import MAX_DATA as MAX_RELAY_DATA
 from v5.core.network.stream import render_stream
 from v5.core.migration import MAX_MIGRATION_FORM
 from v5.core.maintenance.core_bundle import MAX_BUNDLE
@@ -102,6 +103,22 @@ def _portal_proxy(host: str, prefix: str = "") -> str:
             "    }\n"
             '    location = /modules {\n'
             "        proxy_read_timeout 75s;\n"
+            "        proxy_pass http://portal;\n"
+            "    }\n"
+            "    location = /network/relay {\n"
+            "        client_max_body_size 12k;\n"
+            "        proxy_read_timeout 75s;\n"
+            "        proxy_pass http://portal;\n"
+            "    }\n"
+            "    location = /network/relay/data/geo {\n"
+            f"        client_max_body_size {MAX_RELAY_DATA // 1024 + 128}k;\n"
+            "        proxy_http_version 1.1;\n"
+            "        proxy_request_buffering off;\n"
+            "        proxy_read_timeout 115s;\n"
+            "        proxy_pass http://portal;\n"
+            "    }\n"
+            '    location ~ "^/network/relay/(sources|data/dns)$" {\n'
+            "        proxy_read_timeout 115s;\n"
             "        proxy_pass http://portal;\n"
             "    }\n"
             # Действия модулей могут добавляться при обновлении без замены живого nginx.conf.

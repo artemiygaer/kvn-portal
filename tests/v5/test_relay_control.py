@@ -12,6 +12,7 @@ from v5.core.contracts import CORE_API_VERSION
 from v5.core.credentials import hash_admin_password
 from v5.core.maintenance import portal_rpc
 from v5.core.maintenance.portal_store import UpdateStoreError
+from v5.core.network.relay_boot import check as boot_guard
 from v5.core.network.relay_control import DEFAULT_RULES, RelayStore, enrollment, parse_rules
 from v5.core.network.relay_nft import tables
 from v5.core.network.relay_runtime import Runtime
@@ -49,6 +50,25 @@ class RelayControlTests(TestCase):
         self.assertEqual(result["observed"]["active"], "d")
         self.assertNotIn("secret", result["observed"])
         self.assertNotIn("probe", result["peers"][0])
+
+    def test_boot_guard_refuses_selected_interface_until_current_policy(self):
+        revision = self.store.status()["revision"]
+        self.store.save(rules="", priority="b", enabled=True, revision=revision)
+        revision = self.store.status()["revision"]
+        status = {"checked": int(time.time()), "revision": revision, "armed": True, "boot": "old"}
+        file = self.root / "relay-observed.json"
+        write_private(file, json.dumps(status).encode())
+        with self.assertRaises(ValueError):
+            boot_guard("wireguard", store=self.store, current_boot=lambda: "current")
+        for module in ("amneziawg", "xray"):
+            boot_guard(module, store=self.store, current_boot=lambda: "current")
+        status["boot"] = "current"
+        write_private(file, json.dumps(status).encode())
+        boot_guard("wireguard", store=self.store, current_boot=lambda: "current")
+        status["error"] = "apply_failed"
+        write_private(file, json.dumps(status).encode())
+        with self.assertRaises(ValueError):
+            boot_guard("wireguard", store=self.store, current_boot=lambda: "current")
 
     def test_rule_editor_rejects_arbitrary_specs(self):
         self.assertEqual(len(parse_rules("block: ip:2001:db8::/32\n" + DEFAULT_RULES)), 2)
@@ -88,6 +108,20 @@ class RelayControlTests(TestCase):
                          {"match": None, "target": "tunnel", "peer": None, "ipv6_blocked": True})
         with self.assertRaisesRegex(ValueError, "изменились"):
             self.store.preview(address="", name="example.org", revision=state["revision"])
+
+    def test_removing_last_explicit_source_keeps_rules_but_disables_policy(self):
+        state = self.store.status()
+        rules = "a: ip:192.0.2.0/24"
+        self.store.save(rules=rules, priority="b", enabled=True, revision=state["revision"],
+                        source_edit={"interfaces": [], "xray": False, "ssh": ["carl"]},
+                        select_ssh=lambda names: ({"login": "carl", "uid": 1001, "mark": "kvn-ssh-" + "0" * 32},))
+        after = self.store.status()
+        self.store.save(rules=rules, priority="b", enabled=True, revision=after["revision"],
+                        source_edit={"interfaces": [], "xray": False, "ssh": []}, select_ssh=lambda names: ())
+        after = self.store.status()
+        self.assertFalse(after["settings"]["enabled"])
+        self.assertFalse(after["scoped"])
+        self.assertEqual(after["settings"]["rules"], rules)
 
     def test_rpc_exact_schema(self):
         def dispatch(method, params):

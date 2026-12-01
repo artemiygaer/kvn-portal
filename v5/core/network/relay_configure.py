@@ -12,7 +12,7 @@ from .relay_control import RelayStore, enrollment, settings
 from .relay_nft import ClientNftables, compile_policy, tables
 from .relay_pam import install
 from .relay_runtime import command
-from .relay_sources import prepare_slices, resolve, verify_xray_source
+from .relay_sources import ensure_module_ownership, installed_modules, prepare_slices, resolve, verify_xray_source
 
 MAX_REQUEST = 8192
 FIELDS = {"rules", "priority", "enabled", "revision", "source_edit"}
@@ -45,8 +45,14 @@ def prepare_scope(store, *, run=command, nft=None):
         if enrolled is None:
             raise ValueError("Туннели не зарегистрированы")
         selected = _selected(candidate)
+        if candidate.get("clients") is not None and candidate.get("clients") != current.get("clients"):
+            chosen = candidate["clients"]
+            if chosen["interfaces"] or chosen["xray"]:
+                ensure_module_ownership(chosen, installed_modules())
         if candidate["enabled"] and candidate.get("clients") is not None:
-            effective = resolve(enrolled.scope, candidate["clients"], selected)
+            chosen = candidate["clients"]
+            installed = installed_modules() if chosen["interfaces"] or chosen["xray"] else None
+            effective = resolve(enrolled.scope, chosen, selected, installed=installed)
             if effective is not None:
                 prepare_slices(effective, run)
                 if effective.xray:

@@ -85,7 +85,9 @@ def enrollment(path=ENROLLMENT):
     if len({row.id for row in peers}) != len(peers) or len({row.device for row in peers}) != len(peers):
         raise ValueError("Повторяется имя или интерфейс туннеля")
     for row in doc["geo"].values():
-        if (type(row) is not dict or set(row) != {"sha256", "version"} or not isinstance(row["sha256"], str)
+        if (type(row) is not dict or set(row) not in ({"sha256", "version"}, {"sha256", "version", "source"})
+                or row.get("source", "legacy") not in ("legacy", "upload", "loyalsoldier")
+                or not isinstance(row["sha256"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"], re.ASCII)
                 or not isinstance(row["version"], str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", row["version"], re.ASCII)):
             raise ValueError("Неверные метаданные геобазы")
@@ -136,6 +138,14 @@ def client_assignment(value):
             "xray": value["xray"], "ssh": ssh}
 
 
+def has_sources(enrolled, clients):
+    legacy = enrolled.scope
+    if clients is None:
+        return legacy is not None
+    return bool(any(clients.values()) or (legacy and
+                (legacy.uids or any(name not in CLIENT_INTERFACES for name in legacy.interfaces))))
+
+
 def settings(source, priority, enabled, enrolled, *, clients=None):
     rows = parse_rules(source)
     if not isinstance(priority, str) or len(priority) > 160 or type(enabled) is not bool:
@@ -146,7 +156,7 @@ def settings(source, priority, enabled, enrolled, *, clients=None):
         raise ValueError("Укажите неповторяющиеся зарегистрированные выходы")
     if clients is not None:
         clients = client_assignment(clients)
-    if enabled and enrolled.scope is None and (clients is None or not any(clients.values())):
+    if enabled and not has_sources(enrolled, clients):
         raise ValueError("Сначала выделите входы клиентского трафика")
     policy = Policy(rows, (ExitGroup("exits", selected or known),), "exits")
     result = {"rules": source, "priority": ", ".join(selected), "enabled": enabled}
@@ -231,7 +241,7 @@ class RelayStore:
                        and observed["active"] in known else None,
                        "ready": {key: value for key, value in raw.items() if key in known and type(value) is bool}
                        if type(raw) is dict else {},
-                       "error": observed.get("error") == "apply_failed",
+                       "error": observed.get("error") == "apply_failed", "dns": observed.get("dns") is True,
                        "revision": observed.get("revision") if isinstance(observed.get("revision"), str)
                        and re.fullmatch(r"[0-9a-f]{64}", observed["revision"], re.ASCII) else None}
         revision = self.revision(state)
@@ -242,10 +252,11 @@ class RelayStore:
                                  "ssh": [item["login"] for item in clients["ssh"]]}
         return {"enrolled": True, "settings": public, "revision": revision, "observed": current,
                 "peers": [{"id": peer.id, "interface": peer.device, "health_kind": "tun" if not peer.port else "tcp"}
-                          for peer in enrolled.peers], "scoped": enrolled.scope is not None or any(clients.values()),
+                          for peer in enrolled.peers], "scoped": has_sources(enrolled, state.get("clients")),
                 "legacy_interfaces": [item for item in (enrolled.scope.interfaces if enrolled.scope else ())
                                       if item in CLIENT_INTERFACES],
-                "geo": {kind: row["version"] for kind, row in enrolled.geo.items()}, "dns": enrolled.dns is not None}
+                "geo": {kind: row["version"] for kind, row in enrolled.geo.items()}, "dns": enrolled.dns is not None,
+                "geo_details": enrolled.geo, "dns_settings": enrolled.dns}
 
     def save(self, *, rules, priority, enabled, revision, source_edit=None, select_ssh=selections, prepare=None):
         enrolled = enrollment(self.config)
@@ -263,6 +274,8 @@ class RelayStore:
                 if type(source_edit) is not dict or set(source_edit) != {"interfaces", "xray", "ssh"}:
                     raise ValueError("Некорректный выбор клиентских входов")
                 clients = client_assignment({**source_edit, "ssh": list(select_ssh(source_edit["ssh"]))})
+                # Снятие последнего источника выключает только применение правил, не их содержимое.
+                enabled = enabled and has_sources(enrolled, clients)
             candidate, _ = settings(rules, priority, enabled, enrolled, clients=clients)
             with prepare(current, candidate) if prepare is not None else nullcontext():
                 write_private(self.root / "relay-settings.json", json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
