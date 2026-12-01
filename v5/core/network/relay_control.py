@@ -14,11 +14,13 @@ from v5.core.private_files import private_directory, read_private, write_private
 
 from .relay_nft import ClientScope
 from .relay_policy import A, BLOCK, ExitGroup, Policy, Rule
+from .relay_ssh_scope import identity_list, selections
 
 ENROLLMENT = Path("/etc/kvn-v5/relay/enrollment.json")
 PROVISION = Path("/var/lib/kvn-v5/provision")
 MAX_RULES = 2300
 DEFAULT_RULES = "a: geoip:ru geosite:category-ru domain:ru domain:рф"
+CLIENT_INTERFACES = ("wg0", "awg0")
 _ID = re.compile(r"[a-z][a-z0-9-]{0,15}", re.ASCII)
 _TUN = re.compile(r"tun[4-7][0-9]", re.ASCII)
 
@@ -91,6 +93,8 @@ def parse_rules(source):
         if not text or text.startswith("#"):
             continue
         target, sep, values = text.partition(":")
+        kind = target.strip()
+        enabled = not kind.startswith("!")
         args = {key: [] for key in keys.values()}
         try:
             if not sep or len(result) >= 32:
@@ -100,13 +104,27 @@ def parse_rules(source):
                 if not separator or not value:
                     raise ValueError
                 args[keys[key]].append(value)
-            result.append(Rule(names[target.strip()], **{key: tuple(value) for key, value in args.items()}))
+            result.append(Rule(names[kind.removeprefix("!")], enabled=enabled,
+                               **{key: tuple(value) for key, value in args.items()}))
         except (KeyError, ValueError) as exc:
             raise ValueError(f"Строка {number}: неверное правило") from exc
     return tuple(result)
 
 
-def settings(source, priority, enabled, enrolled):
+def client_assignment(value):
+    if (type(value) is not dict or set(value) != {"interfaces", "xray", "ssh"}
+            or type(value["interfaces"]) is not list
+            or any(item not in CLIENT_INTERFACES for item in value["interfaces"])
+            or len(set(value["interfaces"])) != len(value["interfaces"]) or type(value["xray"]) is not bool):
+        raise ValueError("Некорректный выбор клиентских входов")
+    ssh = sorted(identity_list(value["ssh"]), key=lambda item: item["login"])
+    if len({item["uid"] for item in ssh}) != len(ssh):
+        raise ValueError("SSH-учётки должны использовать собственные UID")
+    return {"interfaces": [item for item in CLIENT_INTERFACES if item in value["interfaces"]],
+            "xray": value["xray"], "ssh": ssh}
+
+
+def settings(source, priority, enabled, enrolled, *, clients=None):
     rows = parse_rules(source)
     if not isinstance(priority, str) or len(priority) > 160 or type(enabled) is not bool:
         raise ValueError("Неверные параметры маршрутизации")
@@ -114,10 +132,15 @@ def settings(source, priority, enabled, enrolled):
     known = tuple(peer.id for peer in enrolled.peers)
     if len(selected) != len(set(selected)) or not set(selected) <= set(known) or enabled and not selected:
         raise ValueError("Укажите неповторяющиеся зарегистрированные выходы")
-    if enabled and enrolled.scope is None:
+    if clients is not None:
+        clients = client_assignment(clients)
+    if enabled and enrolled.scope is None and (clients is None or not any(clients.values())):
         raise ValueError("Сначала выделите входы клиентского трафика")
     policy = Policy(rows, (ExitGroup("exits", selected or known),), "exits")
-    return {"rules": source, "priority": ", ".join(selected), "enabled": enabled}, policy
+    result = {"rules": source, "priority": ", ".join(selected), "enabled": enabled}
+    if clients is not None:
+        result["clients"] = clients
+    return result, policy
 
 
 class RelayStore:
@@ -136,7 +159,8 @@ class RelayStore:
     def desired(self, enrolled):
         state = self._read("relay-settings.json", {"rules": DEFAULT_RULES,
                            "priority": ", ".join(peer.id for peer in enrolled.peers), "enabled": False})
-        return settings(state.get("rules"), state.get("priority"), state.get("enabled"), enrolled)
+        return settings(state.get("rules"), state.get("priority"), state.get("enabled"), enrolled,
+                        clients=state.get("clients"))
 
     @staticmethod
     def revision(state):
@@ -162,16 +186,20 @@ class RelayStore:
                        "revision": observed.get("revision") if isinstance(observed.get("revision"), str)
                        and re.fullmatch(r"[0-9a-f]{64}", observed["revision"], re.ASCII) else None}
         revision = self.revision(state)
-        return {"enrolled": True, "settings": state, "revision": revision, "observed": current,
+        clients = state.get("clients", {"interfaces": [], "xray": False, "ssh": []})
+        public = {**state}
+        if "clients" in state:
+            public["clients"] = {"interfaces": clients["interfaces"], "xray": clients["xray"],
+                                 "ssh": [item["login"] for item in clients["ssh"]]}
+        return {"enrolled": True, "settings": public, "revision": revision, "observed": current,
                 "peers": [{"id": peer.id, "interface": peer.device, "health_kind": "tun" if not peer.port else "tcp"}
-                          for peer in enrolled.peers], "scoped": enrolled.scope is not None,
+                          for peer in enrolled.peers], "scoped": enrolled.scope is not None or any(clients.values()),
                 "geo": {kind: row["version"] for kind, row in enrolled.geo.items()}, "dns": enrolled.dns is not None}
 
-    def save(self, *, rules, priority, enabled, revision):
+    def save(self, *, rules, priority, enabled, revision, source_edit=None, select_ssh=selections, prepare=None):
         enrolled = enrollment(self.config)
         if enrolled is None:
             raise ValueError("Туннели ещё не зарегистрированы")
-        candidate, _ = settings(rules, priority, enabled, enrolled)
         private_directory(self.root)
         fd = os.open(self.root / "relay-settings.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
         with os.fdopen(fd, "rb") as lock:
@@ -179,5 +207,13 @@ class RelayStore:
             current, _ = self.desired(enrolled)
             if self.revision(current) != revision:
                 raise ValueError("Настройки изменились: обновите страницу")
+            clients = current.get("clients")
+            if source_edit is not None:
+                if type(source_edit) is not dict or set(source_edit) != {"interfaces", "xray", "ssh"}:
+                    raise ValueError("Некорректный выбор клиентских входов")
+                clients = client_assignment({**source_edit, "ssh": list(select_ssh(source_edit["ssh"]))})
+            candidate, _ = settings(rules, priority, enabled, enrolled, clients=clients)
+            if prepare is not None:
+                prepare(current, candidate)
             write_private(self.root / "relay-settings.json", json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
         return {"saved": True}

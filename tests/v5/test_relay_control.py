@@ -52,10 +52,29 @@ class RelayControlTests(TestCase):
 
     def test_rule_editor_rejects_arbitrary_specs(self):
         self.assertEqual(len(parse_rules("block: ip:2001:db8::/32\n" + DEFAULT_RULES)), 2)
+        self.assertFalse(parse_rules("!tunnel: domain:example")[0].enabled)
         for raw in ("a: unknown:russia", "exec: ip:192.0.2.0/24", "tunnel: domain:example;drop",
                     "block: ip:192.0.2.5/24", "a:"):
             with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Строка 1"):
                 parse_rules(raw)
+
+    def test_scopes_are_saved_with_revision_and_only_public_names_are_exposed(self):
+        state = self.store.status()
+        identities = ({"login": "carl", "uid": 1001, "mark": "kvn-ssh-" + "0" * 32},)
+        requested = {"interfaces": ["awg0"], "xray": True, "ssh": ["carl"]}
+        select = Mock(return_value=identities)
+        fail = Mock(side_effect=ValueError("cgroup недоступен"))
+        with self.assertRaisesRegex(ValueError, "cgroup"):
+            self.store.save(rules="", priority="b", enabled=True, revision=state["revision"],
+                            source_edit=requested, select_ssh=select, prepare=fail)
+        self.assertEqual(self.store.status()["revision"], state["revision"])
+        self.store.save(rules="", priority="b", enabled=True, revision=state["revision"],
+                        source_edit=requested, select_ssh=select)
+        new = self.store.status()
+        self.assertEqual(new["settings"]["clients"], requested)
+        self.assertNotIn("kvn-ssh", json.dumps(new))
+        settings, _ = self.store.desired(enrollment(self.enrollment))
+        self.assertEqual(tuple(settings["clients"]["ssh"]), identities)
 
     def test_rpc_exact_schema(self):
         def dispatch(method, params):

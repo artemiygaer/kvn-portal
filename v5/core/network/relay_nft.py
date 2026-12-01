@@ -7,6 +7,7 @@ import re
 
 from .nft import NftPlan, Nftables
 from .relay_policy import A, BLOCK, Policy
+from .relay_ssh_scope import SLICE_PATH as SSH_CGROUP
 
 TABLE = "portal_client_routes"
 _OWNER = "portal:client-routes:"
@@ -14,6 +15,7 @@ _PREFIX = f"inet {TABLE}"
 MARK_MASK = "0xff000000"
 _INTERFACE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", re.ASCII)
 _TUN = re.compile(r"tun[4-7][0-9]", re.ASCII)
+XRAY_CGROUP = "portal.slice/portal-xray.slice"
 
 
 class ClientNftables(Nftables):
@@ -32,6 +34,8 @@ def empty_policy() -> NftPlan:
 class ClientScope:
     interfaces: tuple[str, ...] = ()
     uids: tuple[int, ...] = ()
+    ssh_uids: tuple[int, ...] = ()
+    xray: bool = False
 
     def __post_init__(self) -> None:
         if (not isinstance(self.interfaces, tuple) or len(self.interfaces) > 32
@@ -42,7 +46,11 @@ class ClientScope:
         if (not isinstance(self.uids, tuple) or len(self.uids) > 64
                 or any(type(uid) is not int or not 100 <= uid < 2**32 - 1 for uid in self.uids)
                 or len(set(self.uids)) != len(self.uids)
-                or not (self.interfaces or self.uids)):
+                or not isinstance(self.ssh_uids, tuple) or len(self.ssh_uids) > 24
+                or any(type(uid) is not int or not 1000 <= uid < 60000 for uid in self.ssh_uids)
+                or len(set(self.ssh_uids)) != len(self.ssh_uids) or set(self.uids) & set(self.ssh_uids)
+                or type(self.xray) is not bool
+                or not (self.interfaces or self.uids or self.ssh_uids or self.xray)):
             raise ValueError("Нужен выделенный клиентский интерфейс или непривилегированный UID")
 
 
@@ -77,7 +85,7 @@ class RouteTable:
             raise ValueError("Неизвестное семейство IP")
         base = ("/usr/sbin/ip", f"-{family}", "route", "replace")
         table = ("table", str(self.table_id), "metric", "10")
-        if self.device is None:
+        if self.device is None or family == 6:
             return (*base, "unreachable", "default", *table)
         return (*base, "default", "dev", self.device, *table)
 
@@ -117,6 +125,11 @@ def compile_policy(policy: Policy, scope: ClientScope, routes: tuple[RouteTable,
     if scope.uids:
         uids = ", ".join(str(uid) for uid in scope.uids)
         rules.append(f"add rule {_PREFIX} local meta skuid {{ {uids} }} jump select")
+    if scope.ssh_uids:
+        uids = ", ".join(str(uid) for uid in scope.ssh_uids)
+        rules.append(f'add rule {_PREFIX} local meta skuid {{ {uids} }} socket cgroupv2 level 2 "{SSH_CGROUP}" jump select')
+    if scope.xray:
+        rules.append(f'add rule {_PREFIX} local socket cgroupv2 level 2 "{XRAY_CGROUP}" jump select')
 
     def action(target: str) -> str:
         if target == A:
