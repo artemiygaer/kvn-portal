@@ -143,3 +143,28 @@ class RelayControlTests(TestCase):
         rpc.relay_save.assert_not_called()
         self.assertEqual(browser.post(route, base_url=ORIGIN, headers=headers, data=form).status_code, 303)
         self.assertEqual(self.store.status()["settings"]["priority"], "d, g")
+
+    def test_portal_source_selection_is_separate_and_reauthenticated(self):
+        state = self.store.status()
+        backend, rpc = Mock(), Mock()
+        rpc.relay_status.return_value = state
+        rpc.relay_choices.return_value = {"eligible": ["carl", "user"]}
+        password = "panel-sources-test"
+        app = create_app({"session_key": "test-sources", "allowed_hosts": ["localhost:8443"],
+                          "password_hash": hash_admin_password(password)}, client=backend, core_update_client=rpc)
+        browser = app.test_client()
+        route = "/network/relay/sources"
+        self.assertEqual(browser.get(route, base_url=ORIGIN).status_code, 303)
+        with browser.session_transaction(base_url=ORIGIN) as values:
+            values.update(admin=True, csrf="fixture")
+        rendered = browser.get(route, base_url=ORIGIN)
+        self.assertIn(b'name="ssh" value="carl"', rendered.data)
+        self.assertIn(b'name="ssh" value="user"', rendered.data)
+        self.assertNotIn(b'name="ssh" value="root"', rendered.data)
+        form = {"csrf": "fixture", "admin_password": password, "confirm": "yes", "interfaces": ["awg0"],
+                "ssh": ["carl", "user"], "xray": "yes", "revision": state["revision"]}
+        self.assertEqual(browser.post(route, base_url=ORIGIN, data=form).status_code, 403)
+        rpc.relay_sources.assert_not_called()
+        self.assertEqual(browser.post(route, base_url=ORIGIN, headers={"Origin": ORIGIN}, data=form).status_code, 303)
+        rpc.relay_sources.assert_called_once_with(interfaces=["awg0"], ssh=["carl", "user"], xray=True,
+                                                 revision=state["revision"])

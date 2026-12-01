@@ -17,6 +17,7 @@ from .relay_control import RelayStore, enrollment
 from .relay_dns import DNSBook, ManagedDNS, serve_dns
 from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, tables
 from .relay_switch import KernelSwitch
+from .relay_sources import ActiveSources, prepare_slices, verify_xray_source
 
 _LOG = logging.getLogger(__name__)
 
@@ -75,11 +76,13 @@ def reserve(table, family, known_devices, *, run=command):
 
 
 class Runtime:
-    def __init__(self, store, enrolled, *, run=command, probe=check_path, nft=None):
+    def __init__(self, store, enrolled, *, run=command, probe=check_path, nft=None, sources=None):
         self.store, self.enrolled, self.run, self.probe = store, enrolled, run, probe
         self.nft = nft if nft is not None else ClientNftables()
+        self.sources = sources if sources is not None else ActiveSources()
         self.lock = RLock()
         self.revision = self.switcher = self.book = self.applied = None
+        self.applied_sources = self.applied_geo = None
         self.dns_ready = Event()
         self.dns_thread = None
         self.devices = {peer.id: peer.device for peer in enrolled.peers}
@@ -121,18 +124,22 @@ class Runtime:
         self.dns_thread = Thread(target=bind, daemon=True, name="portal-relay-dns")
         self.dns_thread.start()
 
-    def apply(self, state, policy, revision):
+    def apply(self, state, policy, revision, effective, identities):
         with self.lock:
-            if state["enabled"]:
+            if state["enabled"] and effective is not None:
+                prepare_slices(effective, self.run)
+                if effective.xray:
+                    verify_xray_source(self.run)
                 if any(rule.suffixes or rule.geosite for rule in policy.rules if rule.enabled) and not self.dns_ready.is_set():
                     raise ValueError("Служба DNS не активна")
-                if self.switcher is not None and self.applied.rules == policy.rules:
+                if (self.switcher is not None and self.applied.rules == policy.rules
+                        and self.applied_sources == effective and self.applied_geo == self.enrolled.geo):
                     plan = self.switcher.compiled
                 else:
                     ips = self.store.data(self.enrolled, policy, "geoip", load_ips)
                     sites = self.store.data(self.enrolled, policy, "geosite", load_sites)
                     blocked = tables(policy, self.devices, {})
-                    plan = compile_policy(policy, self.enrolled.scope, blocked, ips)
+                    plan = compile_policy(policy, effective, blocked, ips)
                     self.nft.apply_compiled(plan, check_only=True)
                     for route in blocked:
                         for family in (4, 6):
@@ -144,11 +151,14 @@ class Runtime:
             else:
                 self.nft.apply_compiled(empty_policy())
                 self.switcher = self.book = None
+            if "clients" in state or self.applied_sources is not None and self.applied_sources.ssh_uids:
+                self.sources.publish(identities)
             selected = set(state["priority"].replace(",", " ").split())
             for peer in self.enrolled.peers:
                 self.run(("/usr/bin/systemctl", "--no-block", "start" if peer.id in selected else "stop", peer.unit),
                          check=False)
             self.revision, self.applied = revision, policy
+            self.applied_sources, self.applied_geo = effective, self.enrolled.geo
 
     def tick(self):
         enrolled = enrollment(self.store.config)
@@ -159,12 +169,13 @@ class Runtime:
         state, policy = self.store.desired(self.enrolled)
         revision = self.store.revision(state)
         error = None
-        if self.revision != revision:
-            try:
-                self.apply(state, policy, revision)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                error = "apply_failed"
-                _LOG.warning("Новые настройки не применены")
+        try:
+            effective, identities = self.sources.evaluate(state, self.enrolled)
+            if self.revision != revision or effective != self.applied_sources:
+                self.apply(state, policy, revision, effective, identities)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            error = "apply_failed"
+            _LOG.warning("Новые настройки не применены")
         if self.switcher is None:
             names = set(state["priority"].replace(",", " ").split())
             ready = {peer.id: self.probe(peer) for peer in self.enrolled.peers if peer.id in names}

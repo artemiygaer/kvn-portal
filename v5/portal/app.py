@@ -101,6 +101,7 @@ PACKAGE_MESSAGES = {
     "xray_profile_changed": "Профиль уже изменился. Обновите страницу и повторите действие.",
     "xray_profile_in_use": "Профиль назначен пользователям. Сначала отзовите соответствующий доступ.",
     "xray_tls_required": "Для выбранного TLS-профиля нужен действующий сертификат.",
+    "xray_routing_scope_required": "Для системной маршрутизации Xray нужен Docker с cgroup v2 и драйвером systemd.",
     "docker_unavailable": "Docker CLI или служба Docker недоступны.",
     "provision_busy": "Другая системная операция ещё выполняется. Дождитесь её завершения.",
     "provision_index_failed": "Не удалось проверить индексы Debian. Проверьте сеть и время сервера.",

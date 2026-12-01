@@ -25,6 +25,7 @@
   <p>GeoIP: {{ relay.geo.get('geoip', 'не задан') }} · GeoSite: {{ relay.geo.get('geosite', 'не задан') }} · управляемый DNS: {{ 'настроен' if relay.dns else 'не задан' }}.</p>
 </section>
 <section class="panel"><h2>Политика клиентов</h2>
+  <p><a class="button secondary" href="{{ url_for('relay_sources_page') }}">Клиентские входы и SSH-пользователи</a></p>
   <form method="post" action="{{ url_for('relay_save') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ relay.revision }}">
     <label><input type="checkbox" name="enabled" value="yes"{% if relay.settings.enabled %} checked{% endif %}{% if relay.scoped is sameas false %} disabled{% endif %}> Включить системную маршрутизацию клиентов</label>

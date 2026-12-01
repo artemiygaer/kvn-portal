@@ -22,7 +22,17 @@ MODULE_ROOT = Path("/var/lib/kvn-v5/modules/xray")
 CONTAINER = "kvn-v5-xray"
 LABEL = "org.kvn-v5.module"
 UID = 65532
+CLIENT_SLICE = "portal-xray.slice"
 _NAMES = frozenset({"config.json", "tls.crt", "tls.key"})
+_RELAY_SETTINGS = Path("/var/lib/kvn-v5/provision/relay-settings.json")
+
+
+def _routing_selected(path=_RELAY_SETTINGS):
+    try:
+        state = json_object(read_private(path, 16384))
+    except FileNotFoundError:
+        return False
+    return state.get("enabled") is True and state.get("clients", {}).get("xray") is True
 
 
 def _hash_parts(*values: bytes) -> str:
@@ -53,17 +63,20 @@ def _validate_mount(folder: Path) -> None:
 class Runtime:
     image: str
     folder: Path
+    cgroup_parent: str | None = None
 
     def matches(self, current: dict) -> bool:
         mounts = current.get("mounts")
         return (current.get("image") == self.image and current.get("network") == "host"
+                and (current.get("cgroup_parent") or None) == self.cgroup_parent
                 and isinstance(mounts, list) and len(mounts) == 1 and isinstance(mounts[0], dict)
                 and mounts[0].get("Type") == "bind" and mounts[0].get("Source") == str(self.folder)
                 and mounts[0].get("Destination") == CONFIG_ROOT and mounts[0].get("RW") is False)
 
     def arguments(self, *, test: bool) -> tuple[str, ...]:
         _validate_mount(self.folder)
-        if not IMAGE_ID.fullmatch(self.image) or "," in str(self.folder):
+        if (not IMAGE_ID.fullmatch(self.image) or "," in str(self.folder)
+                or self.cgroup_parent not in (None, CLIENT_SLICE)):
             reject("unsafe_xray_runtime")
         args = ("run", "--rm", "--pull=never", "--network", "none" if test else "host",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
@@ -75,19 +88,23 @@ class Runtime:
         if not test:
             args += ("--name", CONTAINER, "--label", f"{LABEL}=xray", "--log-driver", "local",
                      "--log-opt", "max-size=2m", "--log-opt", "max-file=2")
+            if self.cgroup_parent:
+                args += ("--cgroup-parent", self.cgroup_parent)
         return (*args, self.image, "run", *(("-test",) if test else ()), "-config", f"{CONFIG_ROOT}/config.json")
 
 
 def runtime_state(root: Path = MODULE_ROOT) -> Runtime:
     data = json_object(read_private(root / "runtime.json", 2048))
-    if (data.keys() != {"generation", "image"} or not isinstance(data["generation"], str)
+    if (data.keys() not in ({"generation", "image"}, {"generation", "image", "cgroup_parent"})
+            or data.get("cgroup_parent") not in (None, CLIENT_SLICE)
+            or not isinstance(data["generation"], str)
             or not SHA256.fullmatch(data["generation"]) or not isinstance(data["image"], str)
             or not IMAGE_ID.fullmatch(data["image"])):
         reject("unsafe_xray_runtime")
     private_directory(root / "generations")
     folder = root / "generations" / data["generation"]
     _validate_mount(folder)
-    return Runtime(data["image"], folder)
+    return Runtime(data["image"], folder, data.get("cgroup_parent"))
 
 
 def _certificate(settings, gateway):
@@ -137,15 +154,23 @@ def prepare(root, packages, gateway, docker: Docker, *, imported=None) -> Runtim
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
-    candidate = Runtime(image.id, folder)
+    driver = docker.run("info", "--format", "{{.CgroupDriver}} {{.CgroupVersion}}", optional=True, timeout=5)
+    parent = CLIENT_SLICE if driver is not None and driver.strip() == b"systemd 2" else None
+    candidate = Runtime(image.id, folder, parent)
+    if parent is None and _routing_selected():
+        reject("xray_routing_scope_required")
     docker.run(*candidate.arguments(test=True), timeout=45, code="xray_config_check_failed")
-    write_private(root / "runtime.json", canonical_json({"generation": name, "image": image.id}))
+    document = {"generation": name, "image": image.id}
+    if parent:
+        document["cgroup_parent"] = parent
+    write_private(root / "runtime.json", canonical_json(document))
     return candidate
 
 
 def inspect_container(docker: Docker, *, timeout: float = 25) -> dict | None:
     pattern = ('{"id":{{json .Id}},"image":{{json .Image}},"running":{{json .State.Running}},'
                '"network":{{json .HostConfig.NetworkMode}},"mounts":{{json .Mounts}},'
+               '"cgroup_parent":{{json .HostConfig.CgroupParent}},'
                '"owner":{{json (index .Config.Labels "' + LABEL + '")}}}')
     raw = docker.run("container", "inspect", "--format", pattern, CONTAINER, optional=True, timeout=timeout)
     if raw is None:

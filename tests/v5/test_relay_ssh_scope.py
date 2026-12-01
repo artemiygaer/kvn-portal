@@ -8,6 +8,9 @@ from unittest.mock import Mock, patch
 
 from v5.core.network import relay_ssh_scope as scope
 from v5.core.network.relay_pam import transform
+from v5.core.network.relay_nft import ClientScope, compile_policy, tables
+from v5.core.network.relay_policy import ExitGroup, Policy
+from v5.core.network.relay_sources import resolve
 
 
 class ScopeTests(TestCase):
@@ -80,3 +83,18 @@ class ScopeTests(TestCase):
             self.assertTrue(scope._sudo_privilege("user"))
             response.stdout += b"Unexpected warning\n"
             self.assertTrue(scope._sudo_privilege("carl"))
+
+    def test_compile_separates_ssh_and_xray_and_keeps_ipv6_closed(self):
+        identities = scope.selections(["carl"], **self.policy)
+        requested = {"interfaces": ["awg0"], "xray": True, "ssh": list(identities)}
+        effective = resolve(ClientScope(("wg0",)), requested, identities)
+        self.assertEqual(effective.interfaces, ("awg0",))
+        policy = Policy((), (ExitGroup("exits", ("b",)),), "exits")
+        routes = tables(policy, {"b": "tun40"}, {"b": True})
+        plan = compile_policy(policy, effective, routes, {})
+        self.assertIn('meta skuid { 1001 } socket cgroupv2 level 2 "portal.slice/portal-ssh.slice"', "\n".join(plan.commands))
+        self.assertIn('socket cgroupv2 level 2 "portal.slice/portal-xray.slice"', "\n".join(plan.commands))
+        self.assertIn("unreachable", routes[0].select(6))
+        self.assertIn("tun40", routes[0].select(4))
+        with self.assertRaises(ValueError):
+            resolve(ClientScope(uids=(65532,)), requested, identities)

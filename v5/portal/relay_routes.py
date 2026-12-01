@@ -179,6 +179,36 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             flash("Служба маршрутизации недоступна.", "error")
         return redirect(url_for("relay_page", _anchor="relay-preview"), code=303)
 
+    @app.get("/network/relay/sources")
+    def relay_sources_page():
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        try:
+            relay = client.relay_status()
+            choices = client.relay_choices() if relay.get("enrolled") else {}
+        except AgentUnavailable:
+            relay, choices = None, {}
+        return render_template("relay_sources.html", relay=relay, choices=choices, csrf=csrf_token())
+
+    @app.post("/network/relay/sources")
+    def relay_sources_save():
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        require_csrf()
+        if request.form.get("confirm") != "yes":
+            abort(400)
+        if not verify_admin(request.form.get("admin_password", "")):
+            flash("Пароль администратора не принят.", "error")
+        else:
+            try:
+                client.relay_sources(interfaces=request.form.getlist("interfaces"),
+                                     xray=request.form.get("xray") == "yes", ssh=request.form.getlist("ssh"),
+                                     revision=request.form.get("revision", ""))
+                flash("Источники сохранены. Дождитесь подтверждения применения и переподключите выбранных пользователей.")
+            except AgentUnavailable:
+                flash("Источники не сохранены. Проверьте учётки, геобазы и поддержку выделения входов. Прежняя ревизия не заменена.", "error")
+        return redirect(url_for("relay_sources_page"), code=303)
+
     @app.post("/network/relay")
     def relay_save():
         if session.get("admin") is not True:

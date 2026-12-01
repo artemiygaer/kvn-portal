@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+{% block title %}Клиентские входы и SSH-пользователи{% endblock %}
+{% block body %}
+<div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Клиентские входы</h1>
+<p>Политика меняет только исходящий трафик выбранных клиентов. Портал и административный SSH не переносятся в туннель.</p></div>
+<a class="button secondary" href="{{ url_for('relay_page') }}">К туннелям и правилам</a></div>
+{% for category, message in get_flashed_messages(with_categories=true) %}
+<p class="{{ 'alert' if category == 'error' else 'badge' }}" role="status">{{ message }}</p>
+{% endfor %}
+{% if relay and relay.enrolled %}
+{% set selected = relay.settings.get('clients', {'interfaces': relay.legacy_interfaces, 'xray': false, 'ssh': []}) %}
+<section class="panel">
+  <h2>На кого действуют правила</h2>
+  <form method="post" action="{{ url_for('relay_sources_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ relay.revision }}">
+    <fieldset><legend>Входы модулей</legend>
+      <label><input type="checkbox" name="interfaces" value="wg0"{% if 'wg0' in selected.interfaces %} checked{% endif %}> WireGuard</label>
+      <label><input type="checkbox" name="interfaces" value="awg0"{% if 'awg0' in selected.interfaces %} checked{% endif %}> AmneziaWG</label>
+      <label><input type="checkbox" name="xray" value="yes"{% if selected.xray %} checked{% endif %}> Xray</label>
+    </fieldset>
+    <fieldset><legend>SSH-пользователи</legend>
+      <p>Выбор действует после нового входа по SSH, включая разрешённое сервером TCP-перенаправление. Фоновые процессы того же пользователя не затрагиваются.</p>
+      {% for login in choices.get('eligible', []) %}
+      <label><input type="checkbox" name="ssh" value="{{ login }}"{% if login in selected.ssh %} checked{% endif %}> {{ login }}</label>
+      {% else %}<p>Нет доступных SSH-учёток, созданных в панели.</p>{% endfor %}
+      {% for login in selected.ssh if login not in choices.get('eligible', []) %}<p>Учётка <code>{{ login }}</code> больше недоступна для отбора.</p>{% endfor %}
+    </fieldset>
+    <label>Пароль администратора <input type="password" name="admin_password" autocomplete="current-password" required></label>
+    <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю выбор клиентских входов</label>
+    <button>Сохранить выбор</button>
+  </form>
+</section>
+{% else %}<p role="status">Сначала зарегистрируйте исходящий SSH TUN или проверьте службу управления.</p>{% endif %}
+{% endblock %}

@@ -21,7 +21,9 @@ from .core_github import GitHubCore
 from .portal_store import LIFETIME, PortalUpdateStore, TICKET, UpdateStoreError
 from .ssh_accounts import MAX_REQUEST as SSH_MAX_REQUEST, SCHEMAS as SSH_SCHEMAS
 from . import release_poll, system_updates
-from v5.core.network.relay_control import RelayStore
+from v5.core.network.relay_configure import MAX_REQUEST as RELAY_MAX_REQUEST
+from v5.core.network.relay_control import RelayStore, enrollment
+from v5.core.network.relay_ssh_scope import admin_login, _protected
 
 SOCKET = "/run/kvn-v5-core-update.sock"
 _PEER = struct.Struct("3i")
@@ -35,8 +37,33 @@ _METHODS.update({"core.system_status": frozenset(), "core.system_check": frozens
                  "core.system_install": frozenset({"plan", "confirm"}), "core.system_reboot": frozenset({"confirm"})})
 _METHODS["core.shell_control"] = frozenset({"action", "confirm"})
 _METHODS.update({"core.relay_status": frozenset(),
+                 "core.relay_choices": frozenset(),
+                 "core.relay_sources": frozenset({"interfaces", "xray", "ssh", "revision"}),
                  "core.relay_preview": frozenset({"address", "name", "revision"}),
                  "core.relay_save": frozenset({"rules", "priority", "enabled", "revision"})})
+
+
+def _relay_configure(params, source_edit=None):
+    payload = json.dumps({**params, "source_edit": source_edit}).encode("ascii")
+    if len(payload) > RELAY_MAX_REQUEST:
+        raise UpdateStoreError("invalid_request")
+    options = ("Type=exec", "RuntimeMaxSec=55s", "UMask=0077", "ProtectSystem=strict", "ProtectHome=yes",
+               "ReadWritePaths=/etc/pam.d /var/lib/kvn-v5/provision", "NoNewPrivileges=yes", "PrivateTmp=yes",
+               "ProtectKernelModules=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes",
+               "MemoryMax=128M", "TasksMax=12", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
+               "InaccessiblePaths=-/run/docker.sock -/run/containerd/containerd.sock",
+               "CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE")
+    command = ("/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--unit=portal-relay-scope-save",
+               "--working-directory=/usr/local/lib/kvn-v5", *(part for item in options for part in ("-p", item)),
+               "/usr/bin/python3", "-B", "-m", "v5.core.network.relay_configure")
+    try:
+        result = subprocess.run(command, input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                check=True, timeout=60)
+        if json_object(result.stdout) == {"saved": True}:
+            return {"saved": True}
+    except (OSError, ValueError, subprocess.SubprocessError, PackageError):
+        pass
+    raise UpdateStoreError("relay_scope_unavailable")
 
 
 def _ssh_accounts(action, params):
@@ -201,6 +228,23 @@ class PortalUpdateApplication:
             return {**system_updates.status(), "portal_release": release_poll.snapshot(installed_version(self.store.live))}
         if method == "core.relay_status":
             return RelayStore().status()
+        if method == "core.relay_choices":
+            administrator = admin_login()
+            result = self.ssh_accounts("list", {})
+            return {"eligible": [row["login"] for row in result["accounts"]
+                                 if row["status"] == "active" and not _protected(row["login"], administrator)]}
+        if method == "core.relay_sources":
+            store = RelayStore()
+            current = store.status()
+            if not current.get("enrolled") or current["revision"] != params["revision"]:
+                raise UpdateStoreError("relay_invalid")
+            sources = {key: params[key] for key in ("interfaces", "xray", "ssh")}
+            enrolled = enrollment(store.config)
+            manual = enrolled and enrolled.scope and (enrolled.scope.uids or
+                      any(item not in ("wg0", "awg0") for item in enrolled.scope.interfaces))
+            state = current["settings"]
+            return _relay_configure({"rules": state["rules"], "priority": state["priority"], "revision": params["revision"],
+                                     "enabled": bool(state["enabled"] and (manual or any(sources.values())))}, sources)
         if method == "core.relay_preview":
             try:
                 return RelayStore().preview(**params)
@@ -209,7 +253,11 @@ class PortalUpdateApplication:
         if method == "core.relay_save":
             ok = False
             try:
-                result = RelayStore().save(**params)
+                store = RelayStore()
+                if "clients" in store.status().get("settings", {}):
+                    result = _relay_configure(params)
+                else:
+                    result = store.save(**params)
                 ok = True
                 return result
             except ValueError as exc:

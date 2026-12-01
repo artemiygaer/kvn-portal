@@ -46,7 +46,7 @@ def main():
             return result
 
         namespace(ingress)
-        clients, interfaces, checks, sources = {}, {}, {}, {}
+        clients, client_commands, interfaces, checks, sources = {}, {}, {}, {}, {}
         for index, label in enumerate(labels):
             remote = nonce + label
             namespace(remote)
@@ -87,8 +87,9 @@ def main():
             sshd = launch(remote, sshd_log, SSHD, "-D", "-e", "-f", str(conf))
             wait_until(lambda: ":28222" in run("ip", "netns", "exec", remote, "ss", "-lnt").stdout, sshd, sshd_log)
             client_log = peer / "ssh.log"
-            clients[label] = launch(ingress, client_log, "runuser", "-u", "kvnlab", "--",
-                                    *spec.command(identity=str(identity), known_hosts=str(known)))
+            client_commands[label] = ("runuser", "-u", "kvnlab", "--",
+                                      *spec.command(identity=str(identity), known_hosts=str(known)))
+            clients[label] = launch(ingress, client_log, *client_commands[label])
             checks[label], interfaces[label], sources[label] = inner_b, tun_a, inner_a
             wait_until(lambda: _ping(ingress, inner_b), clients[label], client_log)
             http_code = ("from http.server import BaseHTTPRequestHandler,HTTPServer\n"
@@ -143,6 +144,12 @@ def main():
         assert _fetch(ingress, direct_target).stdout.strip() == "b 192.0.2.1"
         assert _fetch(ingress, target, client=False).stdout.strip() == "b 192.0.2.1"
         print("Без живых туннелей: клиентский default закрыт; A и служебный трафик работают.", flush=True)
+        recovered = root / "b-restored.log"
+        clients["b"] = launch(ingress, recovered, *client_commands["b"])
+        wait_until(lambda: _ping(ingress, checks["b"]), clients["b"], recovered)
+        assert switch.switch(sample())[0].device == interfaces["b"]
+        assert _fetch(ingress, target).stdout.strip() == f"b {sources['b']}"
+        print("При восстановлении приоритетный B вернулся в работу.", flush=True)
 
 
 def _ping(ns, address):

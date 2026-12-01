@@ -1,5 +1,6 @@
 """Закрытая конфигурация маршрутизации и безопасное представление для портала."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
@@ -228,6 +229,8 @@ class RelayStore:
         return {"enrolled": True, "settings": public, "revision": revision, "observed": current,
                 "peers": [{"id": peer.id, "interface": peer.device, "health_kind": "tun" if not peer.port else "tcp"}
                           for peer in enrolled.peers], "scoped": enrolled.scope is not None or any(clients.values()),
+                "legacy_interfaces": [item for item in (enrolled.scope.interfaces if enrolled.scope else ())
+                                      if item in CLIENT_INTERFACES],
                 "geo": {kind: row["version"] for kind, row in enrolled.geo.items()}, "dns": enrolled.dns is not None}
 
     def save(self, *, rules, priority, enabled, revision, source_edit=None, select_ssh=selections, prepare=None):
@@ -247,7 +250,6 @@ class RelayStore:
                     raise ValueError("Некорректный выбор клиентских входов")
                 clients = client_assignment({**source_edit, "ssh": list(select_ssh(source_edit["ssh"]))})
             candidate, _ = settings(rules, priority, enabled, enrolled, clients=clients)
-            if prepare is not None:
-                prepare(current, candidate)
-            write_private(self.root / "relay-settings.json", json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
+            with prepare(current, candidate) if prepare is not None else nullcontext():
+                write_private(self.root / "relay-settings.json", json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
         return {"saved": True}

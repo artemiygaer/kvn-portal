@@ -154,7 +154,13 @@ class CoreUpdateClient(HostClient):
         return self._request("core.relay_preview", params, timeout=8)
 
     def relay_save(self, **params) -> dict:
-        return self._request("core.relay_save", params, timeout=10)
+        return self._request("core.relay_save", params, timeout=65)
+
+    def relay_choices(self) -> dict:
+        return self._request("core.relay_choices", {}, timeout=30)
+
+    def relay_sources(self, **params) -> dict:
+        return self._request("core.relay_sources", params, timeout=65)
 
     def shell_control(self, action: str) -> dict:
         return self._request("core.shell_control", {"action": action, "confirm": "yes"}, timeout=8)
