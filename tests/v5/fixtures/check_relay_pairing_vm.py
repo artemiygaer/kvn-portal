@@ -31,7 +31,7 @@ def enter(ns):
                 raise OSError(ctypes.get_errno(), "setns")
 
 
-def main(port=28222, *, observe_update=False, web=False):
+def main(port=28222, *, observe_update=False, web=False, telemetry=False):
     assert os.geteuid() == 0 and socket.gethostname() == "kvn-v5-isolated"
     assert Path("/var/lib/cloud/data/instance-id").read_text().strip() == "kvn-v5-isolated-001"
     name = "pm" + uuid4().hex[:6]
@@ -132,6 +132,9 @@ def main(port=28222, *, observe_update=False, web=False):
                     print(ns, result.stdout.decode("utf-8", "replace"), flush=True)
             raise RuntimeError(sent.stdout.decode("utf-8", "replace"))
         print(f"Приглашение → ответ → SSH TUN/{port}: пакеты дошли через NAT B до отдельной сети.", flush=True)
+        if telemetry:
+            from relay_telemetry_vm import verify
+            verify(root, a, b, ingress, exit, accepted, ping, sent_target="198.51.100.7")
         if observe_update:
             gate = Path("/run/portal-relay-upgrade-e2e")
             assert gate.is_dir() and gate.stat().st_uid == 0 and gate.stat().st_mode & 0o777 == 0o700
@@ -165,6 +168,8 @@ if __name__ == "__main__":
         main(observe_update=True)
     elif opts == ["--web"]:
         main(22, web=True)
+    elif opts == ["--telemetry"]:
+        main(22, telemetry=True)
     elif opts in ([], ["22"], ["28222"]):
         main(int(opts[0]) if opts else 28222)
     else:

@@ -1,8 +1,11 @@
 """Закрытая страница туннелей и системных правил."""
 
+from datetime import datetime, timezone
+
 from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
 
 from v5.core.network.relay_control import parse_rules
+from v5.core.network.relay_history import PEER_FILTER, WINDOWS
 from v5.core.network.relay_pairing import NONCE, PEER_ID
 
 from .rpc import AgentRejected, AgentUnavailable
@@ -25,6 +28,29 @@ _JOB_ERRORS = {
     "missing": "На сервере не найден необходимый компонент. Проверьте журнал мастера.",
     "timeout": "Время ожидания истекло. Проверьте журнал мастера и повторите попытку.",
 }
+_WINDOW_LABELS = dict(zip(WINDOWS, ("1 час", "2 часа", "6 часов", "12 часов", "24 часа", "7 дней", "30 дней")))
+
+
+def _when(stamp):
+    return datetime.fromtimestamp(stamp, timezone.utc).strftime("%d.%m %H:%M:%S UTC") if stamp is not None else "—"
+
+
+def _size(amount):
+    if amount is None:
+        return "—"
+    value = amount
+    for unit in ("Б", "КиБ", "МиБ", "ГиБ"):
+        if value < 1024 or unit == "ГиБ":
+            return f"{value:.0f} {unit}" if unit == "Б" else f"{value:.1f} {unit}"
+        value /= 1024
+
+
+def _duration(seconds):
+    if seconds is None:
+        return "—"
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    return f"{hours} ч {minutes} мин" if hours else f"{minutes} мин {seconds} с"
 
 
 def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
@@ -110,7 +136,18 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             status = client.relay_status()
         except (AgentRejected, AgentUnavailable, AttributeError):
             status = None
-        return render_template("relay.html", relay=status, csrf=csrf_token())
+        peer = request.args.get("peer", "")
+        hours = request.args.get("hours", default=24, type=int)
+        if not PEER_FILTER.fullmatch(peer) or hours not in WINDOWS:
+            abort(400)
+        try:
+            telemetry = pairing_client.relay_history(peer, hours)
+        except (AgentUnavailable, AttributeError):
+            telemetry = None
+        if not isinstance(telemetry, dict):
+            telemetry = None
+        return render_template("relay.html", relay=status, telemetry=telemetry, hours=hours, peer_filter=peer,
+                               windows=_WINDOW_LABELS, when=_when, size=_size, duration=_duration, csrf=csrf_token())
 
     @app.post("/network/relay")
     def relay_save():

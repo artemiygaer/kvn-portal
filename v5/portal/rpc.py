@@ -29,6 +29,9 @@ class HostClient:
     def relay_pair_status(self) -> dict:
         return self._request("relay.pair_status", {})
 
+    def relay_history(self, peer, hours) -> dict:
+        return self._request("relay.history", {"peer": peer, "hours": hours})
+
     def relay_pair_start(self, action, params) -> dict:
         return self._request("relay.pair_start", {"action": action, "params": params})
 
@@ -78,7 +81,9 @@ class HostClient:
         maximum = (512 * 1024 if method in {"users.profiles", "users.subscription"}
                    else 2 * 1024 * 1024 if method == "observe.history"
                    else 256 * 1024 if method == "observe.live"
-                   else 32768 if method in {"tls.status", "users.list", "users.config", "lifecycle.plan", "ssh.export", "observe.ssh"} else 8192)
+                   else 65536 if method == "relay.history"
+                   else 32768 if method in {"tls.status", "users.list", "users.config", "lifecycle.plan", "ssh.export",
+                                            "observe.ssh"} else 8192)
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(self.timeout if timeout is None else timeout)

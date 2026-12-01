@@ -6,8 +6,9 @@
 <p><a class="button" href="{{ url_for('relay_pair_page') }}">Настроить новый туннель</a></p>
 <p><a href="{{ url_for('relay_pair_page', step='withdraw') }}">Отключить общий SSH-вход туннеля на B</a></p>
 {% for category, message in get_flashed_messages(with_categories=true) %}<p role="status" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ message }}</p>{% endfor %}
+{% include 'relay_telemetry.html' %}
 {% if relay is none %}<p class="alert" role="alert">Служба управления недоступна.</p>
-{% elif not relay.enrolled %}<section class="panel"><h2>Туннели не зарегистрированы</h2>
+{% elif not relay.enrolled %}<section class="panel"><h2>Исходящие туннели не зарегистрированы</h2>
 <p>Зарегистрируйте узлы через мастер. До включения клиентской политики маршрутизация не меняется.</p>
 <p>Инструкция: <code>v5/core/network/relay.md</code> в документации проекта.</p></section>
 {% else %}
@@ -20,7 +21,7 @@
   {% elif observation.armed and not observation.active %}<p role="status">Нет доступного выхода. Трафик, назначенный в туннель, блокируется.</p>
   {% elif observation.active %}<p class="badge badge-ok" role="status">Активный выход: {{ observation.active }}</p>
   {% else %}<p role="status">Маршрутизация выключена.</p>{% endif %}
-  <ul>{% for peer in relay.peers %}<li><code>{{ peer.id }}</code> — {{ peer.interface }}{% if observation and peer.id in observation.ready %} · {{ 'доступен' if observation.ready[peer.id] else 'не отвечает' }}{% endif %}{% if peer.health_kind == 'tun' %} · проверка TUN{% endif %}</li>{% endfor %}</ul>
+  {% if not telemetry or not telemetry.rows %}<ul>{% for peer in relay.peers %}<li><code>{{ peer.id }}</code> — {{ peer.interface }}{% if observation and peer.id in observation.ready %} · {{ 'доступен' if observation.ready[peer.id] else 'не отвечает' }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   <p>GeoIP: {{ relay.geo.get('geoip', 'не задан') }} · GeoSite: {{ relay.geo.get('geosite', 'не задан') }} · управляемый DNS: {{ 'настроен' if relay.dns else 'не задан' }}.</p>
 </section>
 <section class="panel"><h2>Политика клиентов</h2>

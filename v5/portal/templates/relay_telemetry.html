@@ -1,0 +1,57 @@
+{% set states = {'ready': 'Соединение подтверждено', 'transport': 'Нет соединения SSH',
+                 'probe': 'Проверка выхода не прошла', 'disabled': 'Отключён',
+                 'unmeasured': 'Нет замера', 'stale': 'Замер устарел'} %}
+{% set reasons = {'transport': 'Обрыв транспорта', 'probe': 'Отказ проверки выхода',
+                  'disabled': 'Штатное отключение', 'unknown': 'Причина неизвестна'} %}
+{% macro peer_name(ident) %}{{ 'Вход B · ' ~ ident[3:15] if ident.startswith('in:') else 'Выход A · ' ~ ident[4:] }}{% endmacro %}
+{% if telemetry and (telemetry.rows or telemetry.options) %}
+<section class="panel">
+  <div class="section-heading">
+    <div><h2>SSH TUN: состояние и трафик</h2><p>RX — входящие байты интерфейса, TX — исходящие. На B проверяется подключение A, а не доступность сайтов.</p></div>
+    <a class="button secondary" href="{{ url_for('relay_page', peer=peer_filter, hours=hours) }}">Обновить</a>
+  </div>
+  {% if telemetry.rows %}
+  <p>Последний замер: {{ when(telemetry.checked) }}. Скорость — средняя за интервал замера.</p>
+  <div class="overview-grid">
+    {% for row in telemetry.rows %}<article class="panel">
+      <h3>{{ peer_name(row.id) }}</h3>
+      <p><code>{{ row.device }}</code>{% if row.address %} · {{ row.address }}:{{ row.port }}{% else %} · адрес SSH не указан{% endif %}</p>
+      <p class="badge{% if row.state == 'ready' %} badge-ok{% endif %}">{{ states[row.state] }}</p>
+      {% if row.role == 'out' and row.state == 'ready' %}<p>{{ 'Активный выход' if row.active else 'Резервный выход' if row.armed else 'Маршрутизация выключена' }}</p>{% endif %}
+      <dl>
+        <dt>Время соединения</dt><dd>{{ duration(row.uptime) }}</dd>
+        <dt>RX / TX за сеанс</dt><dd>{{ size(row.rx) }} / {{ size(row.tx) }}</dd>
+        <dt>Скорость RX / TX</dt><dd>{{ size(row.rate_rx) }}{% if row.rate_rx is not none %}/с{% endif %} / {{ size(row.rate_tx) }}{% if row.rate_tx is not none %}/с{% endif %}</dd>
+      </dl>
+    </article>{% endfor %}
+  </div>
+  {% else %}<p>Активных карточек нет. Сохранённая история доступна ниже.</p>{% endif %}
+</section>
+{% elif telemetry is none and relay and relay.enrolled %}
+<p role="status">Измерения туннелей пока недоступны.</p>
+{% endif %}
+{% if telemetry and (telemetry.rows or telemetry.options) %}
+<section class="panel" id="relay-history">
+  <h2>История соединений</h2>
+  <p>До 30 дней, не более 600 записей. Счётчики сохранены по последнему замеру, в том числе при аварийном выключении.</p>
+  <form method="get" action="{{ url_for('relay_page', _anchor='relay-history') }}">
+    <label>Туннель <select name="peer">
+      <option value="">Все туннели</option>
+      {% for ident in telemetry.options %}<option value="{{ ident }}"{% if ident == peer_filter %} selected{% endif %}>{{ peer_name(ident) }}</option>{% endfor %}
+    </select></label>
+    <label>Период <select name="hours">
+      {% for value, label in windows.items() %}<option value="{{ value }}"{% if value == hours %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+    <button class="secondary">Показать историю</button>
+  </form>
+  {% if telemetry.history %}
+  <div class="table-scroll"><table>
+    <thead><tr><th>Туннель</th><th>Начало</th><th>Конец</th><th>Длительность</th><th>Причина</th><th>RX / TX</th></tr></thead>
+    <tbody>{% for row in telemetry.history %}
+      <tr><td>{{ peer_name(row.id) }}</td><td>{{ when(row.started) }}</td><td>{{ when(row.ended) }}</td><td>{{ duration(row.duration) }}</td><td>{{ reasons[row.reason] }}</td><td>{{ size(row.rx) }} / {{ size(row.tx) }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if telemetry.truncated %}<p>Показаны 60 новых записей. Выберите туннель или сократите период.</p>{% endif %}
+  {% else %}<p>За выбранный период завершённых соединений нет.</p>{% endif %}
+</section>
+{% endif %}

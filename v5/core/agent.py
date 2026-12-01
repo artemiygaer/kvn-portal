@@ -19,6 +19,8 @@ from .observability.live import Observer
 from .observability.collector import DIRECTORY as OBSERVATION_DIRECTORY
 from .observability.history import History, WINDOWS, summarize
 from .observability.ssh import session_id
+from .network.relay_history import PEER_FILTER, WINDOWS as RELAY_WINDOWS
+from .network.relay_monitor import RelayMonitor
 from .network.relay_pair_jobs import PairJobs
 from .network.relay_pairing import PairInputError
 from .packages.manifest import PackageError
@@ -61,7 +63,8 @@ def tls_import_body_size(request) -> int | None:
 
 class AgentApplication:
     def __init__(self, web_uid: int, status=None, tls: TLSQueue | None = None, tls_registry=registry,
-                 site: SiteStore | None = None, packages=None, journal=None, observer=None, history=None):
+                 site: SiteStore | None = None, packages=None, journal=None, observer=None, history=None,
+                 relay=None):
         self.web_uid = web_uid
         self.status = status if status is not None else HostStatus()
         self.tls = tls
@@ -71,6 +74,7 @@ class AgentApplication:
         self.journal = journal
         self.observer = observer
         self.history = history
+        self.relay = relay
 
     def _tls_dispatch(self, method, params, body):
         try:
@@ -154,6 +158,12 @@ class AgentApplication:
                 or not isinstance(request["method"], str) or not isinstance(request["params"], dict)):
             return {"ok": False, "error": "invalid_request"}
         method, params = request["method"], request["params"]
+        if method == "relay.history" and self.relay is not None:
+            if (body is not None or params.keys() != {"peer", "hours"} or type(params["peer"]) is not str
+                    or not PEER_FILTER.fullmatch(params["peer"]) or type(params["hours"]) is not int
+                    or params["hours"] not in RELAY_WINDOWS):
+                return {"ok": False, "error": "invalid_request"}
+            return {"ok": True, "result": self.relay.view(match=params["peer"], hours=params["hours"])}
         if method in ("relay.pair_status", "relay.pair_start"):
             if body is not None:
                 return {"ok": False, "error": "invalid_request"}
@@ -321,11 +331,14 @@ def main():
     parser.add_argument("--web-uid", type=int, required=True)
     options = parser.parse_args()
     tls, site = TLSQueue(), SiteStore(SITE_ROOT)
+    relay = RelayMonitor()
     _refresh_public_site(site, tls, Path("/etc/kvn-v5/gateway/nginx.conf"))
     with AgentServer(options.socket, AgentApplication(options.web_uid, tls=tls, site=site,
                                                      packages=package_status, journal=audit.recent,
-                                                     observer=Observer(), history=History(OBSERVATION_DIRECTORY))) as server:
+                                                     observer=Observer(), history=History(OBSERVATION_DIRECTORY),
+                                                     relay=relay)) as server:
         Thread(target=_schedule_maintenance, name="maintenance-scheduler", daemon=True).start()
+        Thread(target=relay.run, name="relay-monitor", daemon=True).start()
         server.serve_forever()
 
 

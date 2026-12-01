@@ -101,6 +101,9 @@ class SharedListener:
     def keys_path(self, row):
         return self.base / (row.name + ".authorized_keys")
 
+    def grants(self, user):
+        return self._installed(user)[1]
+
     def _render(self, rows, user):
         if not rows:
             return b""
