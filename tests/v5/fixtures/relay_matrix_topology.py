@@ -15,8 +15,11 @@ from v5.core.network.relay_nft import ClientNftables, TABLE, compile_policy, tab
 from v5.core.network.relay_policy import A, BLOCK, ExitGroup, Policy, Rule
 from v5.core.network.relay_switch import KernelSwitch
 from v5.core.network.ssh_tun import SSHD, TunnelClient, TunnelGrant, authorized_keys, server_config
-from v5.modules.host_tunnel.config import AWG, WG, Settings
+from v5.modules.amneziawg.profile import Profile
+from v5.modules.host_tunnel.config import AWG, WG, Peer as TunnelPeer, Settings
 from v5.modules.host_tunnel.firewall import TunnelFirewall
+from v5.modules.host_tunnel.runtime import TunnelRuntime
+from v5.modules.host_tunnel.state import State
 from v5.modules.xray.runtime import CLIENT_SLICE, Runtime
 
 
@@ -43,6 +46,7 @@ class Topology:
     def __init__(self, path, clean):
         guard()
         self.root, self.clean = path, clean
+        self.modules = {}
         self.root.chmod(0o755)
         nonce = "pl" + uuid4().hex[:6]
         self.nonce, self.exit = nonce, nonce + "b"
@@ -127,6 +131,8 @@ class Topology:
         assert run("ip", "link", "show", name, check=False).returncode, name
         run("ip", "link", "add", name, "type", kind)
         self.clean.callback(run, "ip", "link", "del", name, check=False)
+        spec = WG if kind == "wireguard" else AWG
+        run("ip", "link", "set", name, "alias", spec.alias)
         run("ip", "-n", client, "link", "add", "client0", "type", kind)
         factory = []
         server_key = None
@@ -151,8 +157,14 @@ class Topology:
         run("ip", "-n", client, "link", "set", "client0", "up")
         run("ip", "-n", client, "route", "add", "198.51.100.0/24", "dev", "client0")
         run("ip", "-n", self.exit, "route", "add", f"10.77.{index}.0/24", "via", DIRECT, "dev", "uplink")
-        firewall = TunnelFirewall(WG if kind == "wireguard" else AWG)
-        settings = Settings(f"10.77.{index}.1/24", server_key, egress=self.nonce + "v")
+        firewall = TunnelFirewall(spec)
+        settings = Settings(f"10.77.{index}.1/24", server_key, (TunnelPeer(c[1], addr),), egress=self.nonce + "v")
+        profile = Profile.modern(run(tool, "genpsk").stdout.strip()) if spec == AWG else None
+        private_dir = self.root / (name + "-data")
+        private_dir.mkdir(mode=0o700)
+        saved = private_dir / "settings.json"
+        State(spec, settings, profile).save(saved)
+        self.modules[kind] = (spec, saved, port)
         firewall.apply_compiled(firewall.compile(settings))
         self.clean.callback(firewall.apply_compiled, firewall.compile(None))
         # Docker может ставить общий FORWARD policy drop. На стенде явно разрешаем
@@ -163,6 +175,18 @@ class Topology:
                 run("/usr/sbin/iptables", "-I", *args)
                 self.clean.callback(run, "/usr/sbin/iptables", "-D", *args, check=False)
         return client, DIRECT
+
+    def disable_host_modules(self):
+        for kind, (spec, path, port) in self.modules.items():
+            saved = path.read_bytes()
+            client_ip, = State.load(spec, path).settings.peers
+            udp = ("/usr/bin/ss", "-lnHu", f"sport = :{port}")
+            assert run(*udp).stdout.strip(), kind
+            runtime = TunnelRuntime(spec)
+            runtime.stop()
+            assert not run(*udp).stdout.strip() and runtime.link() is None, kind
+            assert run("nft", "list", "table", "inet", runtime.firewall.table, check=False).returncode, kind
+            assert path.read_bytes() == saved and State.load(spec, path).settings.peers == (client_ip,), kind
 
     def install(self, scope):
         rules = (Rule(A, (DESTINATIONS[0], V6[0])), Rule(BLOCK, (DESTINATIONS[2],)))

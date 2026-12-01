@@ -179,6 +179,9 @@ def main():
         if ssh:
             ssh.omit()
         report("При отказе B блокируются только назначения выбранных клиентов; A и серверный трафик работают")
+        if topology.modules:
+            topology.disable_host_modules()
+            report("Отключение WG/AWG: порты и правила модуля убраны; настройки и адрес клиента сохранены")
 
 
 if __name__ == "__main__":
