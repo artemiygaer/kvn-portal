@@ -13,7 +13,7 @@ import subprocess
 
 from v5.core.private_files import read_private, write_private
 
-from .relay_control import ENROLLMENT, enrollment
+from .relay_control import ENROLLMENT, enrollment, enrollment_lock
 from .relay_pairing import ipv4
 from .relay_shared_listener import GrantRef, ListenerError, SharedListener
 from .ssh_tun import SSHD, STANDARD_PORT, TunnelClient, TunnelGrant, authorized_keys, client_unit, ed25519, server_config
@@ -251,6 +251,10 @@ class LocalSetup:
         return True
 
     def connect(self, peer_id, offer, reply, identity, scope):
+        with enrollment_lock(self.config):
+            return self._connect(peer_id, offer, reply, identity, scope)
+
+    def _connect(self, peer_id, offer, reply, identity, scope):
         self.preflight()
         account, state = self.account()
         current = enrollment(self.config)

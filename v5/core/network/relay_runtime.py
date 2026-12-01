@@ -82,7 +82,7 @@ class Runtime:
         self.sources = sources if sources is not None else ActiveSources()
         self.lock = RLock()
         self.revision = self.switcher = self.book = self.applied = None
-        self.applied_sources = self.applied_geo = None
+        self.applied_sources = self.applied_geo = self.applied_enrollment = None
         self.dns_ready = Event()
         self.dns_thread = None
         self.devices = {peer.id: peer.device for peer in enrolled.peers}
@@ -159,19 +159,20 @@ class Runtime:
                          check=False)
             self.revision, self.applied = revision, policy
             self.applied_sources, self.applied_geo = effective, self.enrolled.geo
+            self.applied_enrollment = self.enrolled
 
     def tick(self):
         enrolled = enrollment(self.store.config)
         if enrolled is not None and enrolled != self.enrolled:
             self.enrolled = enrolled
             self.devices = {peer.id: peer.device for peer in enrolled.peers}
-            self.revision = None
         state, policy = self.store.desired(self.enrolled)
         revision = self.store.revision(state)
         error = None
         try:
             effective, identities = self.sources.evaluate(state, self.enrolled)
-            if self.revision != revision or effective != self.applied_sources:
+            if (self.revision != revision or effective != self.applied_sources
+                    or self.enrolled != self.applied_enrollment):
                 self.apply(state, policy, revision, effective, identities)
         except (OSError, ValueError, subprocess.SubprocessError):
             error = "apply_failed"
@@ -182,7 +183,8 @@ class Runtime:
             self._observe(self.revision, ready, None, error)
             return error is None
         selected = set(self.applied.groups[0].peers)
-        peers = tuple(peer for peer in self.enrolled.peers if peer.id in selected)
+        previous = self.applied_enrollment if self.applied_enrollment is not None else self.enrolled
+        peers = tuple(peer for peer in previous.peers if peer.id in selected)
         with ThreadPoolExecutor(max_workers=min(len(peers), 8)) as workers:
             ready = dict(zip((peer.id for peer in peers), workers.map(self.probe, peers)))
         with self.lock:

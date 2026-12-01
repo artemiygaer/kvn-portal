@@ -3,13 +3,19 @@
 from hashlib import sha256
 from importlib.util import find_spec
 from ipaddress import ip_address
+import json
 import multiprocessing
+from pathlib import Path
 import socket
+from tempfile import TemporaryDirectory
 import unittest
 
 from v5.core.network.geodata import GeoDataError, load_ips, load_sites
+from v5.core.network.relay_control import RelayStore, enrollment
+from v5.core.network.relay_geodata import publish
 from v5.core.network.relay_dns import DNSBook, ManagedDNS, serve_dns
 from v5.core.network.relay_policy import A, ExitGroup, Policy, Rule
+from v5.core.private_files import write_private
 
 
 def field(tag, value):
@@ -44,6 +50,25 @@ class GeoDataTests(unittest.TestCase):
                                   (raw[:-1], "ru", sha256(raw[:-1]).hexdigest())):
             with self.assertRaises(GeoDataError):
                 load_ips(data, frozenset({tag}), digest)
+
+    def test_publication_preserves_previous_digest_on_rejected_input(self):
+        with TemporaryDirectory() as work:
+            path = Path(work)
+            store = RelayStore(path, path / "enrollment.json")
+            write_private(store.config, json.dumps({"scope": {"interfaces": [], "uids": []},
+                "dns": None, "geo": {}, "peers": [{"id": "b", "port": 0, "device": "tun40",
+                                                    "probe": "192.0.2.3"}]}).encode())
+            good = dat("RU", field(1, ip_address("192.0.2.0").packed) + field(2, 24))
+            digest = sha256(good).hexdigest()
+            publish("geoip", "2026-12-01", digest, good, store=store)
+            previous = store.config.read_bytes()
+            invalid = dat("OTHER", field(1, ip_address("198.51.100.0").packed) + field(2, 24))
+            with self.assertRaises(GeoDataError):
+                publish("geoip", "next", sha256(invalid).hexdigest(), invalid, store=store)
+            self.assertEqual(store.config.read_bytes(), previous)
+            known = enrollment(store.config)
+            self.assertEqual(store.data(known, store.desired(known)[1], "geoip", load_ips),
+                             {"ru": ("192.0.2.0/24",)})
 
 
 @unittest.skipUnless(find_spec("dns"), "требуется python3-dnspython")

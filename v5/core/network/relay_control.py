@@ -1,6 +1,6 @@
 """Закрытая конфигурация маршрутизации и безопасное представление для портала."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
@@ -25,6 +25,16 @@ DEFAULT_RULES = "a: geoip:ru geosite:category-ru domain:ru domain:рф"
 CLIENT_INTERFACES = ("wg0", "awg0")
 _ID = re.compile(r"[a-z][a-z0-9-]{0,15}", re.ASCII)
 _TUN = re.compile(r"tun[4-7][0-9]", re.ASCII)
+
+
+@contextmanager
+def enrollment_lock(path):
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    private_directory(path.parent)
+    fd = os.open(path.parent / "enrollment.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
+    with os.fdopen(fd, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,8 +180,12 @@ class RelayStore:
             return {}
         if kind not in enrolled.geo:
             raise ValueError("Не установлена геобаза")
-        return parser(read_private(self.config.parent / (kind + ".dat"), MAX_DATA), tags,
-                      enrolled.geo[kind]["sha256"])
+        digest = enrolled.geo[kind]["sha256"]
+        try:
+            data = read_private(self.config.parent / "geodata" / (f"{kind}-{digest}.dat"), MAX_DATA)
+        except FileNotFoundError:
+            data = read_private(self.config.parent / (kind + ".dat"), MAX_DATA)
+        return parser(data, tags, digest)
 
     def preview(self, *, address, name, revision):
         if (type(address) is not str or len(address) > 45 or "%" in address
