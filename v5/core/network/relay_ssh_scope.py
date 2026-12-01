@@ -55,10 +55,10 @@ def _sudo_privilege(name):
         return False
     result = subprocess.run((path, "-n", "-l", "-U", name), capture_output=True,
                             stdin=subprocess.DEVNULL, env=_ENV, timeout=4, check=False)
-    if result.returncode == 0:
-        return True
-    # Неопределённый ответ — это не доказательство отсутствия прав.
-    return result.returncode != 1 or b"is not allowed to run sudo" not in result.stdout + result.stderr
+    # Debian sudo может вернуть 0, даже если проверяемый пользователь не имеет
+    # разрешений. Принимаем только однозначную строку для точного имени.
+    refusal = rb"User " + re.escape(name.encode("ascii")) + rb" is not allowed to run sudo on [^\r\n]+\."
+    return result.returncode not in (0, 1) or not re.fullmatch(refusal, (result.stdout + result.stderr).strip())
 
 
 def selections(names, *, accounts=None, administrator=None, direct_sudo=_sudo_privilege):

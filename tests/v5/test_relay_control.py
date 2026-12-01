@@ -76,6 +76,19 @@ class RelayControlTests(TestCase):
         settings, _ = self.store.desired(enrollment(self.enrollment))
         self.assertEqual(tuple(settings["clients"]["ssh"]), identities)
 
+    def test_preview_keeps_first_match_and_never_resolves_dns(self):
+        state = self.store.status()
+        self.store.save(rules="!block: domain:рф\na: domain:рф\nblock: ip:192.0.2.0/24",
+                        priority="b", enabled=False, revision=state["revision"])
+        revision = self.store.status()["revision"]
+        self.assertEqual(self.store.preview(address="192.0.2.42", name="пример.рф", revision=revision),
+                         {"match": 2, "target": "direct", "peer": None, "ipv6_blocked": False})
+        self.assertEqual(self.store.preview(address="192.0.2.42", name="", revision=revision)["target"], "block")
+        self.assertEqual(self.store.preview(address="2001:db8::1", name="", revision=revision),
+                         {"match": None, "target": "tunnel", "peer": None, "ipv6_blocked": True})
+        with self.assertRaisesRegex(ValueError, "изменились"):
+            self.store.preview(address="", name="example.org", revision=state["revision"])
+
     def test_rpc_exact_schema(self):
         def dispatch(method, params):
             app = portal_rpc.PortalUpdateApplication(500, Mock())

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
 
-from v5.core.network.relay_control import parse_rules
+from v5.core.network.relay_control import DEFAULT_RULES, parse_rules
 from v5.core.network.relay_history import PEER_FILTER, WINDOWS
 from v5.core.network.relay_pairing import NONCE, PEER_ID
 
@@ -54,7 +54,7 @@ def _duration(seconds):
 
 
 def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
-                   pairing_client, wizard_csp, wizard_integrity):
+                   pairing_client, wizard_csp, wizard_integrity, rules_csp, rules_integrity):
     @app.get("/network/relay/pair")
     def relay_pair_page():
         if session.get("admin") is not True:
@@ -146,8 +146,38 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             telemetry = None
         if not isinstance(telemetry, dict):
             telemetry = None
-        return render_template("relay.html", relay=status, telemetry=telemetry, hours=hours, peer_filter=peer,
-                               windows=_WINDOW_LABELS, when=_when, size=_size, duration=_duration, csrf=csrf_token())
+        response = make_response(render_template(
+            "relay.html", relay=status, telemetry=telemetry, hours=hours, peer_filter=peer,
+            windows=_WINDOW_LABELS, when=_when, size=_size, duration=_duration, csrf=csrf_token(),
+            rules_integrity=rules_integrity, ru_rule=DEFAULT_RULES))
+        response.headers["Content-Security-Policy"] = rules_csp
+        return response
+
+    @app.post("/network/relay/preview")
+    def relay_preview():
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        require_csrf()
+        try:
+            row = client.relay_preview(address=request.form.get("address", "").strip(),
+                                       name=request.form.get("domain", "").strip(),
+                                       revision=request.form.get("revision", ""))
+            label = ("Правило " + str(row["match"])) if row["match"] else "Без совпадения"
+            action = {"direct": "через A", "tunnel": "в туннель", "block": "блок"}.get(row["target"], "не определено")
+            suffix = ""
+            if row["target"] == "tunnel":
+                if row["ipv6_blocked"]:
+                    suffix = " IPv6 сейчас блокируется на туннельном маршруте."
+                elif row["peer"]:
+                    suffix = f" По последнему замеру выход: {row['peer']}."
+                else:
+                    suffix = " Нет подтверждённого выхода: туннельный трафик блокируется."
+            flash(f"Предпросмотр: {label} → {action}.{suffix}")
+        except AgentRejected:
+            flash("Предпросмотр не получен. Проверьте адрес, геобазы и актуальность страницы.", "error")
+        except AgentUnavailable:
+            flash("Служба маршрутизации недоступна.", "error")
+        return redirect(url_for("relay_page", _anchor="relay-preview"), code=303)
 
     @app.post("/network/relay")
     def relay_save():

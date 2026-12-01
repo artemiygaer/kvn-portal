@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ import time
 
 from v5.core.private_files import private_directory, read_private, write_private
 
+from .geodata import MAX_DATA, load_ips, load_sites
 from .relay_nft import ClientScope
 from .relay_policy import A, BLOCK, ExitGroup, Policy, Rule
 from .relay_ssh_scope import identity_list, selections
@@ -161,6 +162,39 @@ class RelayStore:
                            "priority": ", ".join(peer.id for peer in enrolled.peers), "enabled": False})
         return settings(state.get("rules"), state.get("priority"), state.get("enabled"), enrolled,
                         clients=state.get("clients"))
+
+    def data(self, enrolled, policy, kind, parser):
+        tags = frozenset(key for rule in policy.rules if rule.enabled for key in getattr(rule, kind))
+        if not tags:
+            return {}
+        if kind not in enrolled.geo:
+            raise ValueError("Не установлена геобаза")
+        return parser(read_private(self.config.parent / (kind + ".dat"), MAX_DATA), tags,
+                      enrolled.geo[kind]["sha256"])
+
+    def preview(self, *, address, name, revision):
+        if (type(address) is not str or len(address) > 45 or "%" in address
+                or type(name) is not str or len(name) > 254 or not (address or name)):
+            raise ValueError("Укажите IP или доменное имя")
+        enrolled = enrollment(self.config)
+        if enrolled is None:
+            raise ValueError("Туннели не зарегистрированы")
+        state, policy = self.desired(enrolled)
+        if self.revision(state) != revision:
+            raise ValueError("Правила изменились; обновите страницу")
+        ips = self.data(enrolled, policy, "geoip", load_ips) if address else {}
+        sites = self.data(enrolled, policy, "geosite", load_sites) if name else {}
+        observed = self.status()["observed"]
+        ready = observed.get("ready", {}) if observed.get("revision") == revision and not observed["error"] else {}
+        decision = policy.decide(address or None, name=name or None, client=True, ready=ready,
+                                 has_ip=lambda tag, addr: any(addr in ip_network(item) for item in ips[tag]),
+                                 has_domain=lambda tag, host: sites[tag].matches(host))
+        target = policy.rules[decision.rule].target if decision.rule is not None else policy.default
+        ipv6_unsupported = address and ip_address(address).version == 6 and target == "exits"
+        return {"match": decision.rule + 1 if decision.rule is not None else None,
+                "target": "tunnel" if target == "exits" else target,
+                "peer": None if ipv6_unsupported else decision.peer,
+                "ipv6_blocked": bool(ipv6_unsupported)}
 
     @staticmethod
     def revision(state):

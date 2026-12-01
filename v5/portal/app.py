@@ -46,6 +46,8 @@ NAV_INTEGRITY = "sha256-" + b64encode(
     sha256((Path(__file__).parent / "static/navigation.js").read_bytes()).digest()).decode("ascii")
 RELAY_INTEGRITY = "sha256-" + b64encode(
     sha256((Path(__file__).parent / "static/relay-wizard.js").read_bytes()).digest()).decode("ascii")
+RULES_INTEGRITY = "sha256-" + b64encode(
+    sha256((Path(__file__).parent / "static/relay-rules.js").read_bytes()).digest()).decode("ascii")
 
 TLS_MESSAGES = {
     "active": "Сертификат применён", "unchanged": "Продление пока не требуется",
@@ -652,7 +654,8 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
     register_system_updates(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
     register_relay(app, core_updates, csrf_token, require_csrf, verify_ssh_admin, pairing_client=backend,
                    wizard_csp=f"{PORTAL_CSP}; script-src '{NAV_INTEGRITY}' '{RELAY_INTEGRITY}'",
-                   wizard_integrity=RELAY_INTEGRITY)
+                   wizard_integrity=RELAY_INTEGRITY, rules_integrity=RULES_INTEGRITY,
+                   rules_csp=f"{PORTAL_CSP}; script-src '{NAV_INTEGRITY}' '{RULES_INTEGRITY}'")
     register_ssh_accounts(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
     install_console_routes(app, console, csrf_token, require_csrf, PORTAL_CSP,
                            controls=core_updates, verify_admin=verify_ssh_admin)

@@ -150,6 +150,9 @@ class CoreUpdateClient(HostClient):
     def relay_status(self) -> dict:
         return self._request("core.relay_status", {}, timeout=8)
 
+    def relay_preview(self, **params) -> dict:
+        return self._request("core.relay_preview", params, timeout=8)
+
     def relay_save(self, **params) -> dict:
         return self._request("core.relay_save", params, timeout=10)
 

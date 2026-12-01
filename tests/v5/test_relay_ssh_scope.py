@@ -1,11 +1,13 @@
 """Выбор только живых управляемых идентичностей и границы PAM-вызова."""
 
 import os
+from hashlib import md5
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from v5.core.network import relay_ssh_scope as scope
+from v5.core.network.relay_pam import transform
 
 
 class ScopeTests(TestCase):
@@ -57,3 +59,24 @@ class ScopeTests(TestCase):
             attach.assert_not_called()
             self.assertEqual(scope.pam(("carl",)), 0)
             attach.assert_called_once_with(os.getppid())
+
+    def test_pam_change_only_own_block_and_before_user_environment(self):
+        baseline = (b"# sshd stock\n@include common-session\n"
+                    b"session required pam_env.so user_readenv=1\n")
+        expected = md5(baseline, usedforsecurity=False).hexdigest()
+        configured = transform(baseline, ("user", "carl"), expected)
+        self.assertIn(b"user notin carl:user\n", configured)
+        self.assertLess(configured.index(b"pam_exec.so"), configured.index(b"user_readenv"))
+        self.assertEqual(transform(configured, ("user", "carl"), expected), configured)
+        self.assertEqual(transform(configured, (), expected), baseline)
+        for foreign in (configured.replace(b"quiet user notin", b"quiet user in"), baseline + b"# local"):
+            with self.assertRaises(ValueError):
+                transform(foreign, ("carl",), expected)
+
+    def test_sudo_may_return_zero_for_a_definitive_denial(self):
+        response = SimpleNamespace(returncode=0, stdout=b"User carl is not allowed to run sudo on test.\n", stderr=b"")
+        with patch.object(scope.Path, "exists", return_value=True), patch.object(scope.subprocess, "run", return_value=response):
+            self.assertFalse(scope._sudo_privilege("carl"))
+            self.assertTrue(scope._sudo_privilege("user"))
+            response.stdout += b"Unexpected warning\n"
+            self.assertTrue(scope._sudo_privilege("carl"))

@@ -1,0 +1,34 @@
+<div class="relay-editor" data-rule-editor data-ru="{{ ru_rule }}">
+  <h3>Правила по порядку</h3>
+  <p id="relay-rules-help">Первое совпадение определяет выход. В одной карточке достаточно любого условия: например <code>geoip:ru</code>, <code>geosite:category-ru</code>, <code>domain:рф</code> или <code>ip:192.0.2.0/24</code>.</p>
+  <div data-rule-cards hidden>
+    <ol class="relay-rule-list" data-rule-list></ol>
+    <div class="relay-wizard-actions">
+      <button class="secondary" type="button" data-add-rule>Добавить правило</button>
+      <button class="secondary" type="button" data-ru-rule>Добавить пресет RU</button>
+    </div>
+    <p role="status" data-rule-status></p>
+  </div>
+  <details data-rule-raw open>
+    <summary>Текстовый режим</summary>
+    <label>Правила <textarea name="rules" rows="6" maxlength="2300" spellcheck="false" aria-describedby="relay-rules-help">{{ relay.settings.rules }}</textarea></label>
+    <p>Формат: <code>a: domain:ru</code>, <code>tunnel: ip:192.0.2.0/24</code>, <code>block: domain:example.org</code>. <code>!</code> перед действием отключает строку.</p>
+  </details>
+  <p><strong>Без совпадения → туннель.</strong> Если все выходы недоступны, блокируется только назначенный в туннель трафик.</p>
+  <p>Доменные правила видят ответы управляемого DNS. Внешний зашифрованный DNS и общий IP нескольких доменов ограничивают точность.</p>
+  <template data-rule-template>
+    <li class="panel">
+      <h4 data-rule-title>Правило</h4>
+      <label>Действие <select data-rule-action>
+        <option value="a">Через узел A</option><option value="tunnel">В туннель</option><option value="block">Заблокировать</option>
+      </select></label>
+      <label>Условия через пробел <textarea rows="2" data-rule-values spellcheck="false"></textarea></label>
+      <label><input type="checkbox" data-rule-enabled checked> Правило активно</label>
+      <div class="relay-wizard-actions">
+        <button class="secondary" type="button" data-rule-up>Выше</button>
+        <button class="secondary" type="button" data-rule-down>Ниже</button>
+        <button class="secondary" type="button" data-rule-remove>Удалить</button>
+      </div>
+    </li>
+  </template>
+</div>

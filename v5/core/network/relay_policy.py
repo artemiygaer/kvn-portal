@@ -60,11 +60,11 @@ class Rule:
         object.__setattr__(self, "cidrs", ranges)
         object.__setattr__(self, "suffixes", names)
 
-    def matches(self, address: Address, name: str | None,
+    def matches(self, address: Address | None, name: str | None,
                 has_ip: Callable[[str, Address], bool], has_domain: Callable[[str, str], bool]) -> bool:
         # Условия одной карточки объединены через ИЛИ, а не через И.
-        return (any(address in ip_network(item) for item in self.cidrs)
-                or any(has_ip(tag, address) for tag in self.geoip)
+        return (address is not None and (any(address in ip_network(item) for item in self.cidrs)
+                or any(has_ip(tag, address) for tag in self.geoip))
                 or name is not None and (
                     any(name == suffix or name.endswith("." + suffix) for suffix in self.suffixes)
                     or any(has_domain(tag, name) for tag in self.geosite)))
@@ -108,12 +108,12 @@ class Policy:
                 or any(rule.target not in group_ids | {A, BLOCK} for rule in self.rules)):
             raise ValueError("Неизвестная группа выхода")
 
-    def decide(self, address: str, *, client: bool, ready: Mapping[str, bool], name: str | None = None,
+    def decide(self, address: str | None, *, client: bool, ready: Mapping[str, bool], name: str | None = None,
                has_ip: Callable[[str, Address], bool], has_domain: Callable[[str, str], bool]) -> Decision:
         """Вне клиентского потока не применять ни открытие, ни блокировку."""
         if not client:
             return Decision("untouched")
-        destination = ip_address(address)
+        destination = ip_address(address) if address is not None else None
         host = domain(name) if name is not None else None
         target, matched = self.default, None
         for index, rule in enumerate(self.rules):

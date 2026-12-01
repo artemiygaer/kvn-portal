@@ -35,6 +35,7 @@ _METHODS.update({"core.system_status": frozenset(), "core.system_check": frozens
                  "core.system_install": frozenset({"plan", "confirm"}), "core.system_reboot": frozenset({"confirm"})})
 _METHODS["core.shell_control"] = frozenset({"action", "confirm"})
 _METHODS.update({"core.relay_status": frozenset(),
+                 "core.relay_preview": frozenset({"address", "name", "revision"}),
                  "core.relay_save": frozenset({"rules", "priority", "enabled", "revision"})})
 
 
@@ -200,6 +201,11 @@ class PortalUpdateApplication:
             return {**system_updates.status(), "portal_release": release_poll.snapshot(installed_version(self.store.live))}
         if method == "core.relay_status":
             return RelayStore().status()
+        if method == "core.relay_preview":
+            try:
+                return RelayStore().preview(**params)
+            except (OSError, ValueError) as exc:
+                raise UpdateStoreError("relay_preview_unavailable") from exc
         if method == "core.relay_save":
             ok = False
             try:

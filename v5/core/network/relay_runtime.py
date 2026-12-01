@@ -10,9 +10,9 @@ import subprocess
 from threading import Event, RLock, Thread
 import time
 
-from v5.core.private_files import read_private, write_private
+from v5.core.private_files import write_private
 
-from .geodata import MAX_DATA, load_ips, load_sites
+from .geodata import load_ips, load_sites
 from .relay_control import RelayStore, enrollment
 from .relay_dns import DNSBook, ManagedDNS, serve_dns
 from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, tables
@@ -121,15 +121,6 @@ class Runtime:
         self.dns_thread = Thread(target=bind, daemon=True, name="portal-relay-dns")
         self.dns_thread.start()
 
-    def data(self, policy, kind, parser):
-        keys = frozenset(key for rule in policy.rules if rule.enabled for key in getattr(rule, kind))
-        if not keys:
-            return {}
-        if kind not in self.enrolled.geo:
-            raise ValueError("Не установлена геобаза")
-        return parser(read_private(self.store.config.parent / (kind + ".dat"), MAX_DATA), keys,
-                      self.enrolled.geo[kind]["sha256"])
-
     def apply(self, state, policy, revision):
         with self.lock:
             if state["enabled"]:
@@ -138,8 +129,8 @@ class Runtime:
                 if self.switcher is not None and self.applied.rules == policy.rules:
                     plan = self.switcher.compiled
                 else:
-                    ips = self.data(policy, "geoip", load_ips)
-                    sites = self.data(policy, "geosite", load_sites)
+                    ips = self.store.data(self.enrolled, policy, "geoip", load_ips)
+                    sites = self.store.data(self.enrolled, policy, "geosite", load_sites)
                     blocked = tables(policy, self.devices, {})
                     plan = compile_policy(policy, self.enrolled.scope, blocked, ips)
                     self.nft.apply_compiled(plan, check_only=True)

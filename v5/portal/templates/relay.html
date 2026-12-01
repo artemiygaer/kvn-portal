@@ -31,15 +31,23 @@
     {% if relay.scoped is sameas false %}<p>Клиентский вход не выбран. Туннель можно проверять без изменения маршрутов.</p>{% endif %}
     <label>Выходы по приоритету <input name="priority" value="{{ relay.settings.priority }}" maxlength="160" aria-describedby="relay-order-help"></label>
     <p id="relay-order-help">ID через запятую, слева направо. Удалите ID из списка, чтобы выключить этот туннель.</p>
-    <label>Правила <textarea name="rules" rows="7" maxlength="1800" spellcheck="false" aria-describedby="relay-rules-help">{{ relay.settings.rules }}</textarea></label>
-    <p id="relay-rules-help">По одному правилу в строке. Действия: <code>a</code> (через A), <code>tunnel</code>, <code>block</code>. Условия через пробел, любое совпадение достаточно.</p>
-    <pre><code>a: geoip:ru geosite:category-ru domain:ru domain:рф
-block: ip:198.51.100.23/32</code></pre>
-    <p>Доменные правила видят ответы управляемого DNS. Зашифрованный DNS вне него и общие IP у разных доменов ограничивают точность.</p>
+    {% include 'relay_rule_editor.html' %}
     <label>Пароль администратора <input type="password" name="admin_password" autocomplete="current-password" required></label>
     <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю изменение выхода для клиентов</label>
     <button>Сохранить настройки</button>
   </form>
 </section>
+<section class="panel" id="relay-preview"><h2>Проверка сохранённых правил</h2>
+  <p>Укажите домен, IP или оба значения. Панель не делает DNS-запрос и не сохраняет этот адрес.</p>
+  <form method="post" action="{{ url_for('relay_preview') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ relay.revision }}">
+    <label>Домен <input name="domain" maxlength="254" placeholder="пример.рф"></label>
+    <label>IP-адрес <input name="address" maxlength="45" placeholder="192.0.2.10"></label>
+    <button class="secondary">Показать совпадение</button>
+  </form>
+</section>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+{% if relay and relay.enrolled %}<script defer src="{{ url_for('static', filename='relay-rules.js') }}" integrity="{{ rules_integrity }}"></script>{% endif %}
 {% endblock %}
