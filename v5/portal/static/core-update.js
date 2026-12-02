@@ -36,16 +36,20 @@ if (form && box && label && bar) {
   });
 }
 
-const github = document.querySelector("[data-core-github]");
-const githubProgress = document.querySelector("[data-core-github-progress]");
-if (github && githubProgress) {
-  github.addEventListener("submit", (event) => {
-    const button = github.querySelector("button[type=submit]");
+function showPending(selector, progress) {
+  const form = document.querySelector(selector);
+  const indicator = document.querySelector(progress);
+  if (!form || !indicator) return;
+  form.addEventListener("submit", (event) => {
+    const button = form.querySelector("button[type=submit]");
     if (button.disabled) {
       event.preventDefault();
       return;
     }
     button.disabled = true;
-    githubProgress.hidden = false;
+    indicator.hidden = false;
   });
 }
+
+showPending("[data-core-github]", "[data-core-github-progress]");
+showPending("[data-core-release-check]", "[data-core-release-progress]");

@@ -43,7 +43,7 @@ def _unique_object(pairs):
     return result
 
 
-def json_object(raw: bytes) -> dict:
+def json_value(raw: bytes):
     try:
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
                            parse_constant=lambda _: reject("invalid_json"))
@@ -51,6 +51,11 @@ def json_object(raw: bytes) -> dict:
         raise
     except (UnicodeError, ValueError, RecursionError):
         reject("invalid_json")
+    return value
+
+
+def json_object(raw: bytes) -> dict:
+    value = json_value(raw)
     if not isinstance(value, dict):
         reject("invalid_json")
     return value

@@ -1,5 +1,6 @@
 """Административный интерфейс подготовки и отдельного обновления ядра."""
 
+from datetime import datetime, timezone
 import os
 
 from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
@@ -13,19 +14,24 @@ MESSAGES = {
     "insecure_publisher_pin": "Небезопасный файл ключа издателя.",
     "invalid_package_signature": "Подпись обновления не совпадает с доверенным ключом.",
     "core_version_not_newer": "Установлена такая же или более новая версия ядра.",
-    "core_github_tag": "Укажите стабильный тег v5 или оставьте поле пустым.",
+    "core_github_tag": "Выберите стабильный выпуск v5 из списка.",
     "core_github_asset_missing": "В релизе нет пакета обновления ядра.",
     "core_github_metadata": "Не найден стабильный релиз v5 с корректным пакетом.",
     "core_github_digest": "SHA-256 файла GitHub не совпал.",
     "core_github_version": "Версия пакета не совпадает с тегом релиза.",
     "core_github_timeout": "GitHub не ответил вовремя.",
     "github_unavailable": "GitHub недоступен. Можно загрузить пакет вручную.",
+    "github_rate_limited": "Сработал лимит запросов GitHub. Повторите позже или загрузите пакет вручную.",
     "github_redirect_refused": "GitHub вернул недопустимое перенаправление.",
     "core_prepared_limit": "Сначала удалите ненужные подготовленные пакеты.",
     "core_update_busy": "Другая операция с обновлением ещё выполняется.",
     "core_not_ready": "Пакет уже запущен, устарел или больше не готов.",
     "core_start_unavailable": "Не удалось передать обновление системной службе.",
 }
+
+
+def _when(value):
+    return datetime.fromtimestamp(value, timezone.utc).strftime("%d.%m.%Y %H:%M UTC") if value is not None else ""
 
 
 def register_core_update(app, client, csrf_token, require_csrf, csp):
@@ -39,7 +45,14 @@ def register_core_update(app, client, csrf_token, require_csrf, csp):
                 raise AgentUnavailable
         except AgentUnavailable:
             status = None
-        response = make_response(render_template("core_update.html", status=status, csrf=csrf_token(), messages=MESSAGES))
+        catalog = status.get("release_catalog", {}) if status is not None else {}
+        query = " ".join(request.args.get("q", "")[:100].split())
+        key = query.casefold()
+        releases = catalog.get("items", [])
+        matching = [row for row in releases if key in (row["tag"] + " " + row["title"]).casefold()]
+        response = make_response(render_template("core_update.html", status=status, csrf=csrf_token(), messages=MESSAGES,
+                                                 catalog=catalog, releases=matching, total_releases=len(releases),
+                                                 query=query, when=_when))
         response.headers["Content-Security-Policy"] = csp + "; script-src 'self'"
         return response
 
@@ -60,8 +73,18 @@ def register_core_update(app, client, csrf_token, require_csrf, csp):
                 client.upload(uploaded.stream, size)
                 flash("Пакет проверен и готов к отдельному запуску.")
             elif action == "github":
-                client.github(request.form.get("tag") or None)
-                flash("Пакет с GitHub проверен и готов к отдельному запуску.")
+                intent = request.form.get("intent", "download")
+                if intent == "check":
+                    if client.check_releases().get("checked") is False:
+                        flash("Недавняя проверка уже выполнена или ещё идёт. Ниже показан последний результат.")
+                elif intent == "download":
+                    tag = request.form.get("tag", "")
+                    if not tag:
+                        abort(400)
+                    client.github(tag)
+                    flash("Пакет с GitHub проверен и готов к отдельному запуску.")
+                else:
+                    abort(400)
             elif action == "start":
                 if request.form.get("confirm") != "yes":
                     abort(400)

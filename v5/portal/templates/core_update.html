@@ -10,21 +10,47 @@
 {% else %}
 <section class="panel">
   <h2>GitHub Releases</h2>
-  <p>Источник закреплён за artemiygaer/kvn-portal. Пустой тег означает последний стабильный выпуск v5.</p>
-  {% set release = status.portal_release %}
-  {% if release and release.status == 'available' %}
-  <p role="status" class="badge badge-ok">Доступен {{ release.tag }}. Подготовьте пакет и отдельно подтвердите установку.</p>
-  {% elif release and release.status == 'current' %}
-  <p role="status">Последняя фоновая проверка не нашла более новой версии.</p>
-  {% elif release and release.status == 'unavailable' %}
-  <p role="status">Фоновая проверка не получила данные GitHub. Ручная загрузка доступна.</p>
-  {% else %}<p>Портал периодически проверяет релизы. Пока можно скачать и проверить пакет вручную.</p>{% endif %}
-  <form method="post" action="{{ url_for('core_update_action', action='github') }}" data-core-github>
+  <p>Установлено: <strong>{{ 'v' ~ status.current if status.current else 'версия не определена' }}</strong>. Источник: <code>artemiygaer/kvn-portal</code>.</p>
+  {% if catalog.checked %}<p>Последняя проверка: <time>{{ when(catalog.checked) }}</time>.</p>{% endif %}
+  {% if catalog.status == 'ok' %}
+    {% if total_releases %}<p role="status" class="badge badge-ok">Доступно выпусков: {{ total_releases }}.</p>
+    {% else %}<p role="status">Более новых совместимых стабильных выпусков нет.</p>{% endif %}
+  {% elif catalog.status in ('limited', 'unavailable', 'invalid') %}
+    <p role="status" class="alert">{{ {
+      'limited': 'GitHub ограничил число запросов. Повторите позже или загрузите архив вручную.',
+      'unavailable': 'GitHub не ответил. Проверьте сеть либо загрузите архив вручную.',
+      'invalid': 'GitHub прислал некорректный список. Можно загрузить архив вручную.'
+    }[catalog.status] }}</p>
+    {% if total_releases %}<p>Показан кэш от <time>{{ when(catalog.as_of) }}</time>. Подпись пакета будет проверена при скачивании.</p>{% endif %}
+  {% else %}<p>Список пока не проверен или устарел. Портал проверяет релизы периодически; можно запросить список вручную.</p>{% endif %}
+  <form method="post" action="{{ url_for('core_update_action', action='github') }}" data-core-release-check>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Тег выпуска <input name="tag" value="{{ release.tag if release and release.status == 'available' else '' }}" placeholder="v5.0.0" maxlength="30"></label>
-    <button type="submit">Скачать и проверить</button>
+    <input type="hidden" name="intent" value="check">
+    <button type="submit">Проверить обновления</button>
   </form>
-  <div data-core-github-progress hidden><p role="status">Загрузка с GitHub и проверка выполняются. Дождитесь результата.</p><progress aria-label="Подготовка с GitHub"></progress></div>
+  <p data-core-release-progress hidden role="status">Получаем список выпусков с GitHub…</p>
+  {% if total_releases %}
+    <form method="get" action="{{ url_for('core_update_page') }}" role="search">
+      <label>Поиск по версии или названию <input type="search" name="q" value="{{ query }}" maxlength="100"></label>
+      <button class="secondary" type="submit">Найти</button>
+      {% if query %}<a href="{{ url_for('core_update_page') }}">Сбросить поиск</a>{% endif %}
+    </form>
+    {% if releases %}
+      <form method="post" action="{{ url_for('core_update_action', action='github') }}" data-core-github>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Выпуск
+          <select name="tag" required>
+            <option value="" selected disabled>Выберите версию</option>
+            {% for row in releases %}
+            <option value="{{ row.tag }}">{{ row.tag }}{% if row.title != row.tag %} — {{ row.title }}{% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit">Скачать и проверить подпись</button>
+      </form>
+      <div data-core-github-progress hidden><p role="status">Загрузка с GitHub и проверка выполняются. Дождитесь результата.</p><progress aria-label="Подготовка с GitHub"></progress></div>
+    {% else %}<p role="status">По этому запросу ничего не найдено.</p>{% endif %}
+  {% endif %}
 </section>
 <section class="panel">
   <h2>Ручная загрузка</h2>
@@ -38,7 +64,7 @@
 </section>
 <section class="panel">
   <h2>Подготовленные пакеты</h2>
-  <p>Текущая версия: {{ 'v' ~ status.current if status.current else 'не определена' }}. Проверка и запуск — разные действия.</p>
+  <p>Подготовленный пакет не устанавливается без отдельного подтверждения.</p>
   {% for item in status.records %}
   <article class="module-item">
     <h3>v{{ item.version }}</h3>

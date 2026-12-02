@@ -31,7 +31,7 @@ from v5.core.network.relay_ssh_scope import admin_login, _protected
 SOCKET = "/run/kvn-v5-core-update.sock"
 _PEER = struct.Struct("3i")
 _METHODS = {"core.status": frozenset(), "core.upload": frozenset({"size"}),
-            "core.github": frozenset({"tag"}), "core.start": frozenset({"ticket"}),
+            "core.github": frozenset({"tag"}), "core.release_check": frozenset(), "core.start": frozenset({"ticket"}),
             "core.discard": frozenset({"ticket"}), "core.reconcile": frozenset({"ticket"}),
             "core.provision_status": frozenset(), "core.provision_start": frozenset({"module"}),
             "core.forwarding_status": frozenset(), "core.forwarding_enable": frozenset({"module"})}
@@ -325,7 +325,7 @@ class PortalUpdateApplication:
                     record["status"] = "obsolete"
                 elif record["status"] in ("queued", "running"):
                     record["job_active"] = self.probe(record["ticket"])
-            return {"current": current, "records": records, "portal_release": release_poll.snapshot(current)}
+            return {"current": current, "records": records, "release_catalog": release_poll.catalog(current)}
         if method == "core.upload":
             return self.store.prepare(stream, params["size"])
         if method == "core.forwarding_status":
@@ -364,6 +364,8 @@ class PortalUpdateApplication:
             return {"module": record["module"], "status": "queued"}
         if method == "core.github":
             return self.github.prepare(self.store, params["tag"])
+        if method == "core.release_check":
+            return {"checked": release_poll.refresh(source=self.github)}
         if method == "core.discard":
             self.store.discard(params["ticket"])
             return {"discarded": True}

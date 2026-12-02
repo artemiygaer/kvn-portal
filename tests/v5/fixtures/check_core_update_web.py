@@ -1,5 +1,6 @@
 """Проверка обновления через настоящий HTTPS только на учебной VM."""
 
+import argparse
 import http.client
 import re
 import ssl
@@ -11,6 +12,11 @@ from check_debian_core import signed_fixture_session
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("version", nargs="?", default="5.0.1")
+    parser.add_argument("--prepare-only", action="store_true")
+    args = parser.parse_args()
     assert Path('/var/lib/cloud/data/instance-id').read_text().strip() == 'kvn-v5-isolated-001'
     context = ssl.create_default_context(cafile='/etc/kvn-v5/gateway/bootstrap.crt')
     conn = http.client.HTTPSConnection('127.0.0.1', 8443, context=context, timeout=240)
@@ -38,17 +44,20 @@ def main():
         status, _ = call('POST', '/maintenance/update/discard', old_body, 'application/x-www-form-urlencoded')
         assert status == 303, status
     boundary = b'KVNCoreUpdateFixtureBoundary'
-    archive = Path(sys.argv[1]).read_bytes()
+    archive = args.archive.read_bytes()
     body = (b'--' + boundary + b'\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n' + csrf.encode()
             + b'\r\n--' + boundary + b'\r\nContent-Disposition: form-data; name="bundle"; filename="update.tar"'
             + b'\r\nContent-Type: application/octet-stream\r\n\r\n' + archive + b'\r\n--' + boundary + b'--\r\n')
     status, _ = call('POST', '/maintenance/update/upload', body, 'multipart/form-data; boundary=' + boundary.decode())
     assert status == 303, status
     status, page = call('GET', '/maintenance/update')
-    version = sys.argv[2] if len(sys.argv) > 2 else '5.0.1'
-    assert status == 200 and version in page and 'готов' in page.lower(), page[:1000]
+    assert status == 200 and args.version in page and 'готов' in page.lower(), page[:1000]
     start_form = re.search(r'<form[^>]+action="/maintenance/update/start"[^>]*>(.*?)</form>', page, re.S)[1]
     ticket = re.search(r'name="ticket" value="([0-9a-f]{64})"', start_form)[1]
+    if args.prepare_only:
+        sys.stdout.write("HTTPS: подписанный архив подготовлен, установка не запускалась.\n")
+        conn.close()
+        return
     body = urlencode({'csrf': csrf, 'confirm': 'yes', 'ticket': ticket})
     status, _ = call('POST', '/maintenance/update/start', body, 'application/x-www-form-urlencoded')
     assert status == 303, status

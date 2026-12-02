@@ -64,3 +64,44 @@ class CoreUpdatePortalTests(TestCase):
         page = self.web.get("/maintenance/update", base_url=ORIGIN)
         self.assertIn("Подпись обновления не совпадает".encode(), page.data)
         self.client.start.assert_not_called()
+
+    def test_release_check_and_search_do_not_download_or_apply(self):
+        self.admin()
+        self.client.status.return_value["release_catalog"] = {
+            "status": "ok", "checked": 2000, "as_of": 2000,
+            "items": [{"tag": "v5.1.10", "title": "Сеть <script>", "size": 20},
+                      {"tag": "v5.1.9", "title": "Панель", "size": 18}],
+        }
+        route = "/maintenance/update"
+        page = self.web.get(route, base_url=ORIGIN)
+        self.assertIn("Проверить обновления".encode(), page.data)
+        self.assertIn(b'<select name="tag" required>', page.data)
+        self.assertLess(page.data.index(b"v5.1.10"), page.data.index(b"v5.1.9"))
+        self.assertIn(b"&lt;script&gt;", page.data)
+        self.assertNotIn(b"<script>", page.data)
+        self.client.check_releases.assert_not_called()
+        found = self.web.get(route, query_string={"q": "сЕТЬ"}, base_url=ORIGIN)
+        self.assertIn(b'<option value="v5.1.10">', found.data)
+        self.assertNotIn(b'<option value="v5.1.9">', found.data)
+        empty = self.web.get(route, query_string={"q": "не совпадает"}, base_url=ORIGIN)
+        self.assertIn("По этому запросу ничего не найдено".encode(), empty.data)
+        self.assertEqual(self.post("github", {"csrf": "wrong", "intent": "check"}).status_code, 403)
+        self.client.check_releases.return_value = {"checked": True}
+        self.assertEqual(self.post("github", {"csrf": "fixture-csrf", "intent": "check"}).status_code, 303)
+        self.client.check_releases.assert_called_once_with()
+        self.assertEqual(self.post("github", {"csrf": "fixture-csrf"}).status_code, 400)
+        self.client.github.assert_not_called()
+        self.client.start.assert_not_called()
+
+    def test_release_catalog_distinguishes_empty_list_network_and_rate_limit(self):
+        self.admin()
+        for state, notice in (("ok", "Более новых совместимых"),
+                              ("unavailable", "GitHub не ответил"),
+                              ("limited", "GitHub ограничил число запросов")):
+            self.client.status.return_value["release_catalog"] = {
+                "status": state, "checked": 1000, "as_of": 1000, "items": [],
+            }
+            page = self.web.get("/maintenance/update", base_url=ORIGIN)
+            self.assertIn(notice.encode(), page.data)
+            self.assertIn("Последняя проверка".encode(), page.data)
+            self.assertIn("Ручная загрузка".encode(), page.data)

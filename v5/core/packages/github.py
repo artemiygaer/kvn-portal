@@ -81,6 +81,9 @@ class GitHubPackages:
                 response = self._opener.open(self._request(url, binary=binary), timeout=12)
             except urllib.error.HTTPError as exc:
                 with exc:
+                    if exc.code == 429 or (exc.code == 403 and exc.headers is not None and (
+                            exc.headers.get("X-RateLimit-Remaining") == "0" or exc.headers.get("Retry-After"))):
+                        reject("github_rate_limited")
                     if not binary or exc.code not in (301, 302, 303, 307, 308):
                         reject("github_unavailable")
                     location = exc.headers.get("Location", "")

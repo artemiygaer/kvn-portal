@@ -22,9 +22,9 @@ class SystemUpdatesTests(TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "release.json"
             source = Mock()
-            source.latest.return_value = "v5.0.10"
+            source.releases.return_value = [{"tag": "v5.0.10", "title": "Стабильный выпуск", "size": 1}]
             release_poll.refresh(path, source=source, clock=lambda: 100)
-            source.latest.assert_called_once_with()
+            source.releases.assert_called_once_with()
             source.prepare.assert_not_called()
             self.assertEqual(release_poll.snapshot("5.0.9", path, clock=lambda: 120)["status"], "available")
             self.assertEqual(release_poll.snapshot("5.0.11", path, clock=lambda: 120)["status"], "current")

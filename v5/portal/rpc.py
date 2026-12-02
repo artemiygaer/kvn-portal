@@ -86,7 +86,7 @@ class HostClient:
         maximum = (512 * 1024 if method in {"users.profiles", "users.subscription"}
                    else 2 * 1024 * 1024 if method == "observe.history"
                    else 256 * 1024 if method == "observe.live"
-                   else 65536 if method == "relay.history"
+                   else 65536 if method in {"relay.history", "core.status"}
                    else 32768 if method in {"tls.status", "users.list", "users.config", "lifecycle.plan", "ssh.export",
                                             "observe.ssh"} else 8192)
         try:
@@ -205,6 +205,9 @@ class CoreUpdateClient(HostClient):
 
     def github(self, tag: str | None) -> dict:
         return self._request("core.github", {"tag": tag}, timeout=235)
+
+    def check_releases(self) -> dict:
+        return self._request("core.release_check", {}, timeout=55)
 
     def start(self, ticket: str) -> dict:
         return self._request("core.start", {"ticket": ticket}, timeout=35)
