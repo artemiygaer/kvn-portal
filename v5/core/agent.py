@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import socketserver
 import sqlite3
@@ -25,7 +26,8 @@ from .network.relay_pair_jobs import PairJobs
 from .network.relay_pairing import PairInputError
 from .packages.manifest import PackageError
 from .packages.status import package_status
-from .site.document import MAX_HTML_BYTES, SiteStore, UnsafeDocument
+from .site.document import MAX_HTML_BYTES, SiteConflict, SiteStore
+from .site.plain import MAX_TEXT_BYTES
 from .tls.gateway import SITE_ROOT
 from .tls.certificates import MAX_CHAIN_BYTES, MAX_KEY_BYTES
 from .tls.acme import AcmeMode, zerossl_ready
@@ -39,13 +41,22 @@ PEER = struct.Struct("3i")
 def site_body_size(request) -> int | None:
     if (not isinstance(request, dict) or set(request) != {"version", "method", "params"}
             or type(request["version"]) is not int or request["version"] != CORE_API_VERSION
-            or request["method"] != "site.publish"):
+            or request["method"] not in ("site.publish", "site.text")):
         return None
     params = request["params"]
-    if not isinstance(params, dict) or set(params) != {"size"}:
+    if not isinstance(params, dict):
+        return None
+    maximum = MAX_HTML_BYTES
+    if request["method"] == "site.text":
+        if (set(params) != {"size", "revision", "replace_html"} or type(params["replace_html"]) is not bool
+                or not isinstance(params["revision"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", params["revision"], re.ASCII)):
+            return None
+        maximum = MAX_TEXT_BYTES
+    elif set(params) != {"size"}:
         return None
     size = params["size"]
-    return size if type(size) is int and 1 <= size <= MAX_HTML_BYTES else None
+    return size if type(size) is int and 1 <= size <= maximum else None
 
 
 def tls_import_body_size(request) -> int | None:
@@ -131,10 +142,16 @@ class AgentApplication:
     def _site_dispatch(self, request, body):
         method, params = request["method"], request["params"]
         try:
-            if method == "site.publish":
+            if method in ("site.publish", "site.text"):
                 if not isinstance(body, bytes) or len(body) != site_body_size(request):
                     return {"ok": False, "error": "invalid_request"}
-                self.site.publish(body)
+                if method == "site.text":
+                    fields = json.loads(body.decode("utf-8"))
+                    if not isinstance(fields, dict) or set(fields) != {"title", "text"}:
+                        return {"ok": False, "error": "invalid_request"}
+                    self.site.publish_text(**fields, revision=params["revision"], replace_html=params["replace_html"])
+                else:
+                    self.site.publish(body)
                 return {"ok": True, "result": {"published": True}}
             if params or body is not None:
                 return {"ok": False, "error": "invalid_request"}
@@ -143,7 +160,9 @@ class AgentApplication:
             if method == "site.reset":
                 self.site.reset()
                 return {"ok": True, "result": {"reset": True}}
-        except UnsafeDocument:
+        except SiteConflict:
+            return {"ok": False, "error": "site_changed"}
+        except (ValueError, RecursionError):
             return {"ok": False, "error": "site_invalid"}
         except OSError:
             return {"ok": False, "error": "site_unavailable"}
@@ -188,7 +207,7 @@ class AgentApplication:
             result = self._tls_dispatch(request["method"], request["params"], body)
             audit.outcome(request, result)
             return result
-        if self.site is not None and request["method"] in ("site.status", "site.publish", "site.reset"):
+        if self.site is not None and request["method"] in ("site.status", "site.publish", "site.text", "site.reset"):
             result = self._site_dispatch(request, body)
             audit.outcome(request, result)
             return result
@@ -269,7 +288,7 @@ class RequestHandler(socketserver.StreamRequestHandler):
                     size = site_body_size(request) if self.server.application.site is not None else None
                     if size is None and self.server.application.tls is not None:
                         size = tls_import_body_size(request)
-                    # Читаем отдельное тело только для двух явно ограниченных операций.
+                    # Отдельное тело допускается только по проверенной схеме и размеру.
                     body = self.rfile.read(size + 1) if size is not None else None
                     response = self.server.application.dispatch(uid, request, body=body)
         except (OSError, ValueError, RecursionError):

@@ -28,3 +28,9 @@ class NeutralSiteTests(TestCase):
             previous = page.read_bytes()
             site.refresh_default()
             self.assertEqual(page.read_bytes(), previous)
+            site.publish_text("Тестовый узел", "Наш текст\nСтрока 2", revision=site.status()["revision"], replace_html=True)
+            previous = page.read_bytes()
+            with patch("v5.core.agent.read_gateway_config", return_value=b"server {}"):
+                _refresh_public_site(SiteStore(root), tls, root / "nginx.conf")
+            self.assertEqual(SiteStore(root).status()["mode"], "text")
+            self.assertEqual(page.read_bytes(), previous)

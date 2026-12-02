@@ -1,5 +1,6 @@
 """Нормализация одностраничного HTML и атомарная публикация без активного кода."""
 
+from hashlib import sha256
 from html import escape
 from html.parser import HTMLParser
 import os
@@ -8,6 +9,8 @@ import re
 import stat
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
+
+from . import plain
 
 
 MAX_HTML_BYTES = 128 * 1024
@@ -49,6 +52,10 @@ def _safe_href(value: str) -> bool:
 
 class UnsafeDocument(ValueError):
     """Пользовательский HTML не удовлетворяет политике публичной страницы."""
+
+
+class SiteConflict(UnsafeDocument):
+    """Страница изменилась или для текущего режима нужно подтверждение."""
 
 
 class _StaticHTML(HTMLParser):
@@ -140,7 +147,19 @@ class SiteStore:
         self.directory = directory
 
     def status(self) -> dict:
-        return {"customized": self._read(len(DEFAULT_SITE) + 1) != DEFAULT_SITE}
+        current = self._current()
+        fields = plain.fields(current)
+        defaults = current == DEFAULT_SITE or current == _OLD_DEFAULT
+        mode = "default" if defaults else "text" if fields is not None else "html"
+        title, text = fields if fields is not None else (plain.DEFAULT_TITLE, plain.DEFAULT_TEXT)
+        return {"customized": not defaults, "mode": mode, "title": title, "text": text,
+                "revision": sha256(current).hexdigest()}
+
+    def _current(self):
+        current = self._read(MAX_HTML_BYTES + 1)
+        if not current or len(current) > MAX_HTML_BYTES:
+            raise OSError("Недопустимый размер файла публичной страницы")
+        return current
 
     def _read(self, limit: int) -> bytes:
         fd = os.open(self.directory / "index.html", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -171,6 +190,13 @@ class SiteStore:
 
     def publish(self, source: bytes) -> None:
         self._replace(validate_html(source))
+
+    def publish_text(self, title: str, text: str, *, revision: str, replace_html: bool) -> None:
+        checked = plain.render(title, text)
+        state = self.status()
+        if revision != state["revision"] or (state["mode"] == "html" and replace_html is not True):
+            raise SiteConflict("Обновите страницу и подтвердите замену текущего HTML")
+        self._replace(checked)
 
     def reset(self) -> None:
         self._replace(DEFAULT_SITE)

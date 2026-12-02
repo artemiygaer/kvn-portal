@@ -57,6 +57,11 @@ class HostClient:
     def site_publish(self, html: bytes) -> dict:
         return self._request("site.publish", {"size": len(html)}, body=html)
 
+    def site_publish_text(self, title: str, text: str, *, revision: str, replace_html: bool) -> dict:
+        body = json.dumps({"title": title, "text": text}, ensure_ascii=False).encode("utf-8")
+        return self._request("site.text", {"size": len(body), "revision": revision, "replace_html": replace_html},
+                             body=body)
+
     def site_reset(self) -> dict:
         return self._request("site.reset", {})
 

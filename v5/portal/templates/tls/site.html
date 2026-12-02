@@ -6,21 +6,40 @@
 <p>Отображается по HTTP/80 и, если есть доверенный сертификат, по HTTPS/443. Адрес панели не меняется.</p>
 {% for notice in get_flashed_messages() %}<p role="status" class="badge">{{ notice }}</p>{% endfor %}
 {% if site %}
+{% set mode = site.mode|default('html' if site.customized else 'default') %}
 <section class="panel">
-  <p>{% if site.customized %}Опубликована загруженная страница.{% else %}Активна стандартная страница.{% endif %}</p>
+  <h2>Приветственный текст</h2>
+  <p>{% if mode == 'html' %}Опубликована загруженная страница.{% elif mode == 'text' %}Опубликован приветственный текст.{% else %}Активна стандартная страница.{% endif %}</p>
+  <p>Один текст для всех имён публичной страницы. Разметка и скрипты отображаются как обычный текст.</p>
+  <form method="post" action="{{ url_for('site_action', action='publish') }}" rel="noopener noreferrer">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="text">
+    <input type="hidden" name="revision" value="{{ site.revision }}">
+    <label>Заголовок <input name="title" value="{{ site.title }}" maxlength="{{ title_limit }}" required></label>
+    <label>Текст <textarea name="text" rows="6" maxlength="{{ text_limit }}" required>{{ site.text }}</textarea></label>
+    {% if mode == 'html' %}
+      <label><input type="checkbox" name="replace_html" value="yes" required> Заменить опубликованный HTML этим текстом</label>
+    {% endif %}
+    <div class="form-actions">
+      <button class="secondary" type="submit" formaction="{{ url_for('site_action', action='preview') }}" formtarget="_blank" formnovalidate>Предпросмотр текста</button>
+      <button type="submit">Опубликовать текст</button>
+    </div>
+  </form>
+</section>
+<section class="panel">
+  <h2>Загрузить свой HTML</h2>
   <p>Загрузите один файл HTML в UTF-8 до 128 КиБ. Можно использовать встроенные стили и изображения; скрипты, формы и внешние ресурсы запрещены.</p>
   <form method="post" action="{{ url_for('site_action', action='publish') }}" enctype="multipart/form-data" rel="noopener noreferrer">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Файл страницы <input type="file" name="html" accept=".html,.htm,text/html" required></label>
-    <button class="secondary" type="submit" formaction="{{ url_for('site_action', action='preview') }}" formtarget="_blank">Предпросмотр</button>
-    <button type="submit">Опубликовать</button>
+    <button class="secondary" type="submit" formaction="{{ url_for('site_action', action='preview') }}" formtarget="_blank">Предпросмотр HTML</button>
+    <button type="submit">Опубликовать HTML</button>
   </form>
 </section>
 {% if site.customized %}
 <section class="panel">
   <form method="post" action="{{ url_for('site_action', action='reset') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label><input type="checkbox" name="confirm" value="yes" required> Заменить опубликованный HTML стандартной страницей</label>
+    <label><input type="checkbox" name="confirm" value="yes" required> Заменить текущую страницу стандартной</label>
     <button class="secondary" type="submit">Вернуть стандартную</button>
   </form>
 </section>

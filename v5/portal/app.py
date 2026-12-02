@@ -26,6 +26,7 @@ from v5.core.packages import PACKAGE_SOCKET
 from v5.core.packages.manifest import MAX_PACKAGE
 from v5.core.release import installed_version
 from v5.core.site.document import MAX_HTML_BYTES, MAX_SITE_FORM, SITE_CSP, UnsafeDocument, validate_html
+from v5.core.site import plain as public_text
 from v5.core.tls.certificates import MAX_CHAIN_BYTES, MAX_KEY_BYTES
 
 from .rpc import AgentRejected, AgentUnavailable, CoreUpdateClient, HostClient, LifecycleClient, PackageClient, UsersClient
@@ -405,7 +406,13 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
             site = backend.site_status()
         except AgentUnavailable:
             site = None
-        return render_template("tls/site.html", site=site, csrf=csrf_token())
+        return render_template("tls/site.html", site=site, csrf=csrf_token(),
+                               title_limit=public_text.TITLE_LIMIT, text_limit=public_text.TEXT_LIMIT)
+
+    def site_preview(content):
+        response = Response(content, content_type="text/html; charset=utf-8")
+        response.headers["Content-Security-Policy"] = SITE_CSP + "; frame-ancestors 'none'"
+        return response
 
     @app.post("/settings/site/<any(preview,publish,reset):action>")
     def site_action(action):
@@ -419,20 +426,30 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
                 else:
                     backend.site_reset()
                     flash("Стандартная страница восстановлена.")
+            elif request.form.get("mode") == "text":
+                try:
+                    title, text = public_text.normalize(request.form.get("title"), request.form.get("text"))
+                except ValueError as exc:
+                    raise UnsafeDocument(str(exc)) from exc
+                if action == "preview":
+                    return site_preview(public_text.render(title, text))
+                backend.site_publish_text(title, text, revision=request.form.get("revision", ""),
+                                          replace_html=request.form.get("replace_html") == "yes")
+                flash("Приветственный текст опубликован.")
             else:
                 uploaded = request.files.get("html")
                 content = uploaded.stream.read(MAX_HTML_BYTES + 1) if uploaded else b""
                 validated = validate_html(content)
                 if action == "preview":
-                    response = Response(validated, content_type="text/html; charset=utf-8")
-                    response.headers["Content-Security-Policy"] = SITE_CSP + "; frame-ancestors 'none'"
-                    return response
+                    return site_preview(validated)
                 backend.site_publish(content)
                 flash("Публичная страница заменена.")
         except UnsafeDocument as exc:
             flash(str(exc))
         except AgentRejected as exc:
-            flash("Служба отклонила HTML." if exc.code == "site_invalid" else "Не удалось применить изменение сайта.")
+            messages = {"site_invalid": "Служба отклонила содержимое страницы.",
+                        "site_changed": "Обновите страницу. Если опубликован файл HTML, подтвердите его замену."}
+            flash(messages.get(exc.code, "Не удалось применить изменение сайта."))
         except AgentUnavailable:
             flash("Не удалось применить изменение сайта.")
         return redirect(url_for("site_settings"), code=303)
