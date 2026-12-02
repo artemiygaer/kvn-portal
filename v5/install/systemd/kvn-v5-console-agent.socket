@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 explicitly enabled root console socket
+Description=Портал: Сокет явно включённой root-консоли
 PartOf=kvn-v5-console-web.socket
 
 [Socket]

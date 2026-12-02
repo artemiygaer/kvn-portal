@@ -215,6 +215,9 @@ def _vhost(pair: StoredPair, port: int, *, ipv6: bool, site_root: str, loopback:
     return "".join((*lines, "}\n"))
 
 
+CONFIG_FORMAT = "# portal-gateway-format 2"
+
+
 def render_gateway(identities: Iterable[TLSIdentity], *, ipv6: bool, pairs: Iterable[StoredPair] = (),
                    webroot: Path = ACME_ROOT / "webroot", site_root: Path = SITE_ROOT,
                    network: NetworkPlan | None = None, access: PortalAccess = PortalAccess()) -> str:
@@ -255,4 +258,4 @@ def render_gateway(identities: Iterable[TLSIdentity], *, ipv6: bool, pairs: Iter
     if source.count("@REVISION@") != 1:
         raise ValueError("Некорректный шаблон nginx")
     revision = hashlib.sha256(source.encode("utf-8")).hexdigest()
-    return f"# kvn-v5-gateway-revision {revision}\n" + source.replace("@REVISION@", revision)
+    return f"{CONFIG_FORMAT}\n# kvn-v5-gateway-revision {revision}\n" + source.replace("@REVISION@", revision)

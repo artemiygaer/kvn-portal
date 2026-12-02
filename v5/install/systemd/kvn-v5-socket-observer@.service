@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 bounded TCP observation helper
+Description=Портал: Обработка запроса наблюдения TCP
 
 [Service]
 Type=exec

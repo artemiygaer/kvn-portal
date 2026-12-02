@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 local status agent
+Description=Портал: Локальный агент панели
 
 [Service]
 Type=simple
@@ -7,6 +7,7 @@ User=root
 Group=kvn-v5-web
 WorkingDirectory=/usr/local/lib/kvn-v5
 Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/systemd-run --quiet --wait --collect --unit=portal-operator-setup --working-directory=/usr/local/lib/kvn-v5 -p RuntimeMaxSec=25s -p ProtectSystem=strict -p ReadWritePaths=/etc/systemd/system -p ProtectHome=yes -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictAddressFamilies=AF_UNIX /usr/bin/python3 -B -m v5.core.maintenance.operator_setup
 ExecStart=/usr/bin/python3 -m v5.core.agent --socket /run/kvn-v5-agent/control.sock --web-uid @WEB_UID@
 RuntimeDirectory=kvn-v5-agent
 RuntimeDirectoryMode=0750

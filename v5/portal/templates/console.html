@@ -30,8 +30,8 @@
   <h2>Консоль выключена</h2>
   <p>Воспользуйтесь формой выше. Если включить из панели не получилось, выполните по SSH от root:</p>
   <pre><code>apt-get install --no-install-recommends python3-websockets
-systemctl start kvn-v5-console-web.socket</code></pre>
-  <p>Затем обновите страницу. Для отключения выполните <code>systemctl stop kvn-v5-console-web.socket</code>.</p>
+systemctl start portal-console-web.socket</code></pre>
+  <p>Затем обновите страницу. Для отключения выполните <code>systemctl stop portal-console-web.socket</code>.</p>
   <p>Если системный пароль root не задан или заблокирован, пользуйтесь SSH. Включать парольный вход по SSH не нужно.</p>
 </section>
 {% elif not authenticated %}

@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 включение IPv4-пересылки по решению администратора
+Description=Портал: Включение IPv4-пересылки по решению администратора
 After=systemd-sysctl.service procps.service
 Before=kvn-v5-module-wireguard.service kvn-v5-module-amneziawg.service
 

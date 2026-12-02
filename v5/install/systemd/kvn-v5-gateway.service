@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 bootstrap HTTPS gateway
+Description=Портал: Шлюз HTTP и HTTPS
 After=kvn-v5-web.service
 Wants=kvn-v5-web.service
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 unprivileged console WebSocket bridge
+Description=Портал: Непривилегированный WebSocket-мост консоли
 PartOf=kvn-v5-console-web.socket
 After=kvn-v5-console-web.socket kvn-v5-console-agent.socket
 

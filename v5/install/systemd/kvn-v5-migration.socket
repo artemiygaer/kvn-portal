@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 private VPN archive socket
+Description=Портал: Сокет переноса профилей
 
 [Socket]
 ListenStream=/run/kvn-v5-migration.sock

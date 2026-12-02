@@ -28,7 +28,7 @@ from .packages.manifest import PackageError
 from .packages.status import package_status
 from .site.document import MAX_HTML_BYTES, SiteConflict, SiteStore
 from .site.plain import MAX_TEXT_BYTES
-from .tls.gateway import SITE_ROOT
+from .tls.gateway import CONFIG_FORMAT, SITE_ROOT
 from .tls.certificates import MAX_CHAIN_BYTES, MAX_KEY_BYTES
 from .tls.acme import AcmeMode, zerossl_ready
 from .tls.queue import QueueBusy, TLSDNSJob, TLSImportJob, TLSJob, TLSQueue, registry
@@ -312,7 +312,7 @@ def _refresh_public_site(site, tls, gateway_file):
     except OSError:
         pass
     try:
-        if b"return 308 https://$kvn_public_authority$request_uri;" in read_gateway_config(gateway_file):
+        if CONFIG_FORMAT.encode("ascii") not in read_gateway_config(gateway_file).splitlines():
             tls.submit_prepare()
     except (OSError, ValueError, QueueBusy):
         # Очередь уже обрабатывается либо шлюз ещё не настроен.

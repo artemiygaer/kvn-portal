@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 explicitly enabled browser console socket
+Description=Портал: Сокет браузерной консоли
 Requires=kvn-v5-console-agent.socket
 After=kvn-v5-console-agent.socket
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 core update request socket
+Description=Портал: Сокет обновления панели
 
 [Socket]
 ListenStream=/run/kvn-v5-core-update.sock

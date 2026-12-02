@@ -1,0 +1,16 @@
+<section class="panel" aria-labelledby="operator-title" id="services-help">
+  <h2 id="operator-title">Службы, журнал и перезапуск</h2>
+  <p>Выполняйте по SSH от root. В примере перезапускается только веб-процесс: открытая страница может на короткое время перестать отвечать.</p>
+  <pre><code>systemctl status portal-web.service portal-agent.service portal-gateway.service --no-pager
+unit=$(systemctl show -p Id --value portal-web.service)
+journalctl -u "$unit" -n 100 --no-pager
+journalctl -fu "$unit"
+systemctl restart portal-web.service</code></pre>
+  <p>Для журналов других служб подставьте имя в <code>systemctl show</code>: старые записи systemd хранятся под исходным ID. Для журнала в реальном времени выход — <kbd>Ctrl</kbd>+<kbd>C</kbd>.</p>
+  <ul>
+    <li><code>portal-web.service</code>, <code>portal-agent.service</code>, <code>portal-gateway.service</code> — панель, агент, HTTP/HTTPS.</li>
+    <li><code>portal-tls-renew.timer</code>, <code>portal-core-release-check.timer</code> — продление сертификатов и проверка релизов. Проверьте расписание: <code>systemctl list-timers --all</code>.</li>
+    <li><code>portal-module-xray.service</code>, <code>portal-module-wireguard.service</code>, <code>portal-module-amneziawg.service</code> и другие <code>portal-module-*</code> — установленные модули. Включайте и отключайте их через панель, чтобы правила и порты менялись вместе с состоянием модуля.</li>
+    <li><code>portal-relay-policy.service</code>, <code>portal-relay-ИМЯ.service</code> — клиентская маршрутизация и отдельный выход. Существуют только после настройки; перезапуск выхода временно разрывает его соединение.</li>
+  </ul>
+</section>

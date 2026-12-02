@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 AmneziaWG tunnel
+Description=Портал: Интерфейс AmneziaWG
 After=network-online.target portal-relay-policy.service
 
 [Service]

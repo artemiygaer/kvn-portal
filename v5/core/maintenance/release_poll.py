@@ -18,7 +18,8 @@ from .core_github import GitHubCore, MAX_ROWS, release_title
 from .portal_store import UpdateStoreError
 
 STATE = Path("/var/lib/kvn-v5/provision/core-release.json")
-UNIT = "kvn-v5-core-release-check"
+UNIT = "portal-core-release-check"
+_V5010_UNIT = "kvn-v5-core-release-check"
 TAG = re.compile(r"v5\.[0-9]{1,9}\.[0-9]{1,9}\Z", re.ASCII)
 INTERVAL = 6 * 3600
 MIN_CHECK_GAP = 45
@@ -127,7 +128,8 @@ def refresh(path=STATE, *, source=None, clock=time.time):
 
 def schedule(*, run=subprocess.run):
     args = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 5}
-    if run(("/usr/bin/systemctl", "is-active", "--quiet", f"{UNIT}.timer"), **args).returncode == 0:
+    if run(("/usr/bin/systemctl", "is-active", "--quiet", f"{UNIT}.timer", f"{_V5010_UNIT}.timer"),
+           **args).returncode == 0:
         return
     run(("/usr/bin/systemd-run", "--quiet", "--no-block", "--collect", f"--unit={UNIT}",
          "--on-active=45s", "--on-unit-active=6h", "--timer-property=PartOf=kvn-v5-agent.service",

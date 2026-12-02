@@ -147,7 +147,7 @@ python3 -m v5.core.maintenance reset-admin --from-backup ИМЯ_АРХИВА SHA
 
 ```bash
 apt-get install --no-install-recommends python3-websockets
-systemctl start kvn-v5-console-web.socket
+systemctl start portal-console-web.socket
 ```
 
 При переходе с **v5.0.8 на v5.0.9** успешно применённое обновление один раз
@@ -172,7 +172,7 @@ Ctrl+Shift+C, для вставки — Shift+Insert или Ctrl+Shift+V. Есл
 доступ к буферу, кнопка «Вставить» покажет поле для ручной вставки.
 При переходе на другую страницу сеанс закрывается.
 
-Отключение по SSH: `systemctl stop kvn-v5-console-web.socket`. Это закрывает WebSocket и останавливает все текущие PTY. После перезагрузки временное включение не сохраняется.
+Отключение по SSH: `systemctl stop portal-console-web.socket`. Это закрывает WebSocket и останавливает все текущие PTY. После перезагрузки временное включение не сохраняется. [Команды для других служб](../DEPLOY.md#службы-журналы-и-перезапуск).
 
 ## Обновления Debian
 

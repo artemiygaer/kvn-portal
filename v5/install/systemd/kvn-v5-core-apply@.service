@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 authenticated core update job
+Description=Портал: Применение подписанного обновления панели
 After=network.target
 
 [Service]

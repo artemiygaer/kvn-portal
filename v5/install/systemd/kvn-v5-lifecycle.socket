@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 module lifecycle socket
+Description=Портал: Сокет управления модулями
 
 [Socket]
 ListenStream=/run/kvn-v5-lifecycle.sock

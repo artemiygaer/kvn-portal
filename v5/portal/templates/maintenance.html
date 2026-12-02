@@ -3,6 +3,7 @@
 {% block body %}
 <h1>Обслуживание</h1>
 <p>Ядро {{ 'v' ~ version if version else 'v5 без метки выпуска' }} · версия API {{ core_api }}</p>
+<p><a href="#services-help">Команды служб и журналы</a> · <a href="#update-title">Обновление и откат</a></p>
 <section class="panel" aria-labelledby="console-title">
   <h2 id="console-title">Shell</h2>
   <p>{% if console_available %}Для запуска нужен системный пароль root.{% else %}Консоль выключена или требуется повторный вход. На странице Shell показано, что делать.{% endif %}</p>
@@ -29,4 +30,5 @@ python3 -m v5.core.maintenance reset-admin</code></pre>
 python3 -m v5.core.maintenance core-update /root/КАТАЛОГ</code></pre>
   <p>При прерванном обновлении выполните <code>python3 -m v5.core.maintenance core-recover</code>. Для явного возврата к предыдущей рабочей версии добавьте <code>--previous</code>.</p>
 </section>
+{% include '_operator_commands.html' %}
 {% endblock %}

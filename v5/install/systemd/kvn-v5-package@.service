@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 bounded package request
+Description=Портал: Обработка запроса обновления Debian
 
 [Service]
 Type=exec

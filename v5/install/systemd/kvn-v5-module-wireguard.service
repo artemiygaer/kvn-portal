@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 WireGuard tunnel
+Description=Портал: Интерфейс WireGuard
 After=network-online.target portal-relay-policy.service
 
 [Service]

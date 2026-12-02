@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 Telemt FakeTLS module
+Description=Портал: Модуль Telemt
 After=docker.service network-online.target
 
 [Service]

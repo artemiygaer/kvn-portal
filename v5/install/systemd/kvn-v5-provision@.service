@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 подготовка зависимостей модуля
+Description=Портал: Подготовка зависимостей модуля
 After=network-online.target
 
 [Service]

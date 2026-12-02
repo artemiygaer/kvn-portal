@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 MTG FakeTLS module
+Description=Портал: Модуль MTG
 After=docker.service network-online.target
 
 [Service]

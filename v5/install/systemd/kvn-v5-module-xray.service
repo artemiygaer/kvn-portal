@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 Xray module
+Description=Портал: Модуль Xray
 After=docker.service network-online.target portal-relay-policy.service
 
 [Service]

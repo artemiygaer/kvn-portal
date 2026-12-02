@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5: запуск задачи выпуска TLS
+Description=Портал: Запуск задачи выпуска TLS
 
 [Path]
 PathExists=/var/lib/kvn-v5/tls/pending.json

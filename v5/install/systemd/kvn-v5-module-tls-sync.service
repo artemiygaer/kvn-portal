@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 synchronize module TLS from the gateway
+Description=Портал: Синхронизация TLS модулей со шлюзом
 ConditionPathExists=/var/lib/kvn-v5/modules/hysteria/runtime.json
 
 [Service]

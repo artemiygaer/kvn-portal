@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 root-only TCP observation socket
+Description=Портал: Закрытый сокет наблюдения TCP
 
 [Socket]
 ListenStream=/run/kvn-v5-observer.sock

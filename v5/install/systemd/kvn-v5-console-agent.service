@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 isolated root PTY agent
+Description=Портал: Изолированный агент root-консоли
 PartOf=kvn-v5-console-agent.socket
 After=kvn-v5-console-agent.socket
 

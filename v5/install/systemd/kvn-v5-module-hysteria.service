@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 Hysteria2 UDP module
+Description=Портал: Модуль Hysteria 2
 After=docker.service network-online.target
 
 [Service]

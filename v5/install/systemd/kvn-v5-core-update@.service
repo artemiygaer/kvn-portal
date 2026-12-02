@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 bounded core update request
+Description=Портал: Проверка обновления панели
 
 [Service]
 Type=exec

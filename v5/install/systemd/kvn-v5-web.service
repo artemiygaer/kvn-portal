@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 administrator portal
+Description=Портал: Веб-панель администратора
 After=kvn-v5-agent.service
 Wants=kvn-v5-agent.service
 

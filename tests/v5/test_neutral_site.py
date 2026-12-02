@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from v5.core.agent import _refresh_public_site
 from v5.core.site.document import DEFAULT_SITE, SiteStore, _OLD_DEFAULT, validate_html
+from v5.core.tls.gateway import CONFIG_FORMAT
 
 
 class NeutralSiteTests(TestCase):
@@ -30,7 +31,9 @@ class NeutralSiteTests(TestCase):
             self.assertEqual(page.read_bytes(), previous)
             site.publish_text("Тестовый узел", "Наш текст\nСтрока 2", revision=site.status()["revision"], replace_html=True)
             previous = page.read_bytes()
-            with patch("v5.core.agent.read_gateway_config", return_value=b"server {}"):
+            tls.reset_mock()
+            with patch("v5.core.agent.read_gateway_config", return_value=CONFIG_FORMAT.encode() + b"\nserver {}"):
                 _refresh_public_site(SiteStore(root), tls, root / "nginx.conf")
+            tls.submit_prepare.assert_not_called()
             self.assertEqual(SiteStore(root).status()["mode"], "text")
             self.assertEqual(page.read_bytes(), previous)

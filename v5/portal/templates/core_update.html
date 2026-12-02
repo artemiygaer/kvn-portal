@@ -104,12 +104,13 @@
 <section class="panel">
   <h2>Восстановление через SSH</h2>
   <p>Если результат не подтверждён, проверьте журнал службы. Прерванную транзакцию можно восстановить; предыдущую версию — вернуть отдельно.</p>
-  <pre><code>journalctl -u 'kvn-v5-core-apply@*' -n 100 --no-pager
+  <pre><code>journalctl -u '*-core-apply@*.service' -n 100 --no-pager
 cd /usr/local/lib/kvn-v5
 python3 -m v5.core.maintenance core-recover
 # Для возврата предыдущей версии:
 python3 -m v5.core.maintenance core-recover --previous</code></pre>
   <p>При нестандартном каталоге установки укажите <code>--install-dir /root/ИМЯ</code> перед командой <code>core-recover</code>.</p>
+  <p><a href="{{ url_for('maintenance') }}#services-help">Команды служб и журналы</a></p>
 </section>
 {% endblock %}
 {% block scripts %}<script defer src="{{ url_for('static', filename='core-update.js') }}"></script>{% endblock %}

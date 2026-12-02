@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 restore committed module state
+Description=Портал: Восстановление сохранённого состояния модулей
 Wants=kvn-v5-gateway.service
 After=kvn-v5-gateway.service network-online.target
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 bounded module lifecycle request
+Description=Портал: Обработка запроса управления модулем
 After=kvn-v5-gateway.service
 
 [Service]

@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 optional SSH and process history
+Description=Портал: Необязательная история SSH и процессов
 After=network.target
 
 [Service]

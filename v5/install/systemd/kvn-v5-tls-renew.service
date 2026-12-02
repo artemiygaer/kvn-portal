@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5: плановое продление TLS
+Description=Портал: Плановое продление TLS
 After=kvn-v5-gateway.service network-online.target
 Wants=network-online.target
 

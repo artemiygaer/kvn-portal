@@ -1,5 +1,5 @@
 [Unit]
-Description=KVN v5 package management socket
+Description=Портал: Сокет обновлений Debian
 
 [Socket]
 ListenStream=/run/kvn-v5-package.sock
