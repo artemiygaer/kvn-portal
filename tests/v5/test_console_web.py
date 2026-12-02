@@ -43,7 +43,7 @@ class ConsoleWebTests(TestCase):
         page = browser.get(route, base_url=ORIGIN)
         self.assertEqual(page.status_code, 200)
         self.assertIn(b">Shell</a>", page.data)
-        self.assertIn(b"systemctl start kvn-v5-console-web.socket", page.data)
+        self.assertIn(b"systemctl start portal-console-web.socket", page.data)
         self.assertNotIn(b"xterm.js", page.data)
         self.assertNotIn("'unsafe-inline'", page.headers["Content-Security-Policy"])
         self.assertEqual(browser.post(route + "/authorize", base_url=ORIGIN, headers={"Origin": ORIGIN},

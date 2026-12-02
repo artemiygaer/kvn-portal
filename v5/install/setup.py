@@ -20,6 +20,7 @@ import time
 
 from .preflight import DEFAULT_INSTALL_DIR, InstallIdentity, InstallPreflightError, check_ports, ipv6_available, reject_legacy
 from v5.core.credentials import LOGIN, MAX_PASSWORD, MIN_PASSWORD, hash_admin_password
+from v5.core.maintenance.operator_setup import NAMES
 from v5.core.release import LIVE as LIB, SERVICES, TRIGGERS, UNIT_FILES, stable_version
 from v5.core.site.document import SiteStore
 from v5.core.tls.acme import ACME_ROOT, AcmeMode
@@ -135,7 +136,7 @@ def check_platform():
 
 
 def preflight_new(access=PortalAccess()):
-    for path in (LIB, CONFIG, STATE_DIR, *(SYSTEMD / name for name in UNIT_FILES)):
+    for path in (LIB, CONFIG, STATE_DIR, *(SYSTEMD / name for name in (*UNIT_FILES, *NAMES))):
         if path.exists() or path.is_symlink():
             raise InstallPreflightError(f"Системный путь уже занят: {path}")
     for account in ACCOUNTS:

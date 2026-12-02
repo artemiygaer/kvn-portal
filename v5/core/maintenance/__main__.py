@@ -1,4 +1,4 @@
-"""Приватные копии и аварийный доступ KVN v5 (только root через SSH)."""
+"""Приватные копии и аварийный доступ к панели (только root через SSH)."""
 
 import argparse
 from contextlib import contextmanager
