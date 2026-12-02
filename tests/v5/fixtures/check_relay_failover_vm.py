@@ -6,6 +6,7 @@ from pathlib import Path
 import pwd
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -149,7 +150,8 @@ def main():
         wait_until(lambda: _ping(ingress, checks["b"]), clients["b"], recovered)
         assert switch.switch(sample())[0].device == interfaces["b"]
         assert _fetch(ingress, target).stdout.strip() == f"b {sources['b']}"
-        print("При восстановлении приоритетный B вернулся в работу.", flush=True)
+        sys.stdout.write("При восстановлении приоритетный B вернулся в работу.\n")
+        sys.stdout.flush()
 
 
 def _ping(ns, address):

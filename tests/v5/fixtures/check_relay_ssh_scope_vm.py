@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 
@@ -78,8 +79,8 @@ def main():
                 assert scope.SLICE_PATH.encode() not in session(names[2], "/bin/cat /proc/self/cgroup").stdout
                 outside = command("/usr/sbin/runuser", "-u", names[0], "--", "/bin/cat", "/proc/self/cgroup")
                 assert scope.SLICE_PATH.encode() not in outside.stdout
-                print("SSH: два выбранных сеанса изолированы; фоновый процесс того же UID и невыбранный вход вне cgroup.",
-                      flush=True)
+                sys.stdout.write("SSH: два выбранных сеанса изолированы; фоновый UID и невыбранный вход вне cgroup.\n")
+                sys.stdout.flush()
 
                 with socket.socket() as listener:
                     listener.bind(("127.0.0.1", 0))
@@ -103,7 +104,8 @@ def main():
                     counters = [item["counter"]["packets"] for entry in rows["nftables"]
                                 for item in entry.get("rule", {}).get("expr", []) if "counter" in item]
                     assert counters and counters[0] > 0, counters
-                    print("TCP-перенаправление изолировано тем же cgroup; nft подтвердил пакеты.", flush=True)
+                    sys.stdout.write("TCP-перенаправление изолировано тем же cgroup; nft подтвердил пакеты.\n")
+                    sys.stdout.flush()
             finally:
                 with install((), helper=helper):
                     pass
