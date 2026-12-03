@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import ssl
+import sys
 import time
 from contextlib import ExitStack
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ from relay_matrix_topology import DESTINATIONS, V6, Topology, fetch, guard
 from v5.core.credentials import hash_admin_password
 from v5.core.maintenance.ssh_accounts import Accounts
 from v5.core.network.relay_control import ENROLLMENT, RelayStore
+from v5.core.network.relay_pam import install
 
 
 ORIGIN = "https://127.0.0.1:8443"
@@ -31,11 +33,36 @@ class SingleHost(Topology):
         return None
 
 
+def reset_fixture(store):
+    observed = store.status()
+    state = observed["settings"]
+    assert state["local"] and state["rules"] == RULES
+    assert state["clients"] == {"interfaces": [], "xray": False, "ssh": [USER]}
+    assert run("getent", "passwd", USER, check=False).returncode
+    store.save(rules=RULES, priority="", enabled=False, revision=observed["revision"])
+    for _ in range(25):
+        if run("systemctl", "is-active", "--quiet", "portal-relay-policy.service", check=False).returncode:
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("Учебная политика не смогла завершиться")
+    assert run("nft", "list", "table", "inet", "portal_client_routes", check=False).returncode
+    with install(()):
+        pass
+    accounts = Accounts()
+    rows = accounts.load()
+    assert set(rows) == {USER}
+    accounts.save({})
+    (store.root / "relay-settings.json").unlink()
+
+
 def main():
     guard()
     assert Path("/usr/local/lib/kvn-v5/core-version").read_text().strip() == "5.1.1"
     assert not ENROLLMENT.exists()
     store = RelayStore()
+    if sys.argv[1:] == ["--retry"]:
+        reset_fixture(store)
     assert not (store.root / "relay-settings.json").exists()
     assert run("systemctl", "is-active", "--quiet", "portal-relay-policy.service", check=False).returncode
     with TemporaryDirectory(prefix="portal-local-test-", dir="/run") as tmp, ExitStack() as clean:
@@ -86,10 +113,13 @@ def main():
         ssh = ("ssh", "-T", "-i", str(identity), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known}", USER + "@127.0.0.1")
 
-        def request(address, *, selected=True):
+        def request(address, *, selected=True, blocked=False):
             args = fetch(address)
             argv = (*ssh, shlex.join(args)) if selected else args
-            answer = run(*argv, check=False)
+            answer = run(*argv, check=False, timeout=40)
+            if blocked:
+                # Отказ ssh/PAM или общий тайм-аут обвязки не считаются drop.
+                assert answer.returncode and "timed out" in answer.stderr, (address, answer.returncode)
             return answer.stdout.strip() if answer.returncode == 0 else ""
 
         # До применения выбранный адрес доступен выбранному и служебному процессу.
@@ -108,8 +138,8 @@ def main():
             raise RuntimeError("Локальная служба не подтвердила применение")
 
         assert observation["settings"]["local"] and not observation["enrolled"]
-        assert request(DESTINATIONS[0]) and request(DESTINATIONS[1]) and not request(DESTINATIONS[2])
-        assert request(V6[0]) and not request(V6[1])
+        assert request(DESTINATIONS[0]) and request(DESTINATIONS[1]) and not request(DESTINATIONS[2], blocked=True)
+        assert request(V6[0]) and not request(V6[1], blocked=True)
         assert request(DESTINATIONS[2], selected=False) and request(V6[1], selected=False)
         same_uid = run("runuser", "-u", USER, "--", *fetch(DESTINATIONS[2]), check=False)
         assert same_uid.returncode == 0 and same_uid.stdout.strip()
