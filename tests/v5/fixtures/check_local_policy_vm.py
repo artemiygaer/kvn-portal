@@ -8,7 +8,7 @@ import shlex
 import ssl
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
@@ -87,17 +87,16 @@ def main():
         config.write_text(json.dumps(doc))
         clean.callback(config.write_bytes, previous)
         run("systemctl", "restart", "portal-web.service")
-        client = http.client.HTTPSConnection("127.0.0.1", 8443, timeout=100, context=context)
-        clean.callback(client.close)
         cookie = signed_fixture_session()
 
         def call(method, path, values=None):
-            headers = {"Cookie": cookie}
+            headers = {"Cookie": cookie, "Connection": "close"}
             if values is not None:
                 headers.update({"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded"})
-            client.request(method, path, urlencode(values) if values is not None else None, headers)
-            response = client.getresponse()
-            return response.status, response.read().decode()
+            with closing(http.client.HTTPSConnection("127.0.0.1", 8443, timeout=100, context=context)) as client:
+                client.request(method, path, urlencode(values) if values is not None else None, headers)
+                response = client.getresponse()
+                return response.status, response.read().decode()
 
         def submit(path, **values):
             status, html = call("GET", path)
@@ -119,7 +118,7 @@ def main():
         known = root / "known"
         known.write_text("127.0.0.1 " + Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text())
         clean.callback(run, "userdel", "-r", "--", USER, check=False, timeout=30)
-        ssh = ("ssh", "-T", "-i", str(identity), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+        ssh = ("ssh", "-nT", "-i", str(identity), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known}", USER + "@127.0.0.1")
 
         def request(address, *, selected=True, blocked=False):
@@ -155,8 +154,8 @@ def main():
         assert run("systemctl", "is-enabled", "--quiet", "portal-relay-policy.service").returncode == 0
         assert not ENROLLMENT.exists() and not run("ip", "-o", "link", "show", "type", "tun").stdout.strip()
         assert "18400:" not in run("ip", "rule", "show").stdout
-        assert "Локальные правила применены" in call("GET", endpoint)[1]
         print("Портал: локальная политика активирована без TUN. SSH: первый allow, default direct, блок IPv4/IPv6; root и фоновый UID без изменений.")
+        assert "Локальные правила применены" in call("GET", endpoint)[1]
 
         submit(endpoint, rules=RULES)
         for _ in range(15):
