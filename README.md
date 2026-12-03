@@ -5,7 +5,7 @@
 дополнительных модулей и Docker нет. Нужные модули устанавливаются, включаются
 и отключаются через панель; конфигурация при отключении сохраняется.
 
-Актуальный выпуск: [**v5.1.0**](https://github.com/artemiygaer/kvn-portal/releases/tag/v5.1.0). Версия v5 устанавливается начисто и не
+Актуальный выпуск: [**v5.1.1**](https://github.com/artemiygaer/kvn-portal/releases/tag/v5.1.1). Версия v5 устанавливается начисто и не
 обновляет существующую установку v4.2. Перенос пользователей между порталами v5
 выполняется через экспорт и импорт `.kvn`.
 
@@ -25,8 +25,8 @@
   work=$(mktemp -d)
   cd "$work"
   curl --disable -fL --proto '=https' --proto-redir '=https' -o portal-v5-installer.tar.gz \
-    https://github.com/artemiygaer/kvn-portal/releases/download/v5.1.0/portal-v5-installer.tar.gz
-  echo 'ba02d7372dadc8e5636a8087de7f18687f35278d2b094dcb3c7d7a52a8cf2337  portal-v5-installer.tar.gz' | sha256sum -c -
+    https://github.com/artemiygaer/kvn-portal/releases/download/v5.1.1/portal-v5-installer.tar.gz
+  echo '22164969687e4f081dbb7713046dcac23424aecb6661b5d8b7803699e2edcc98  portal-v5-installer.tar.gz' | sha256sum -c -
   tar -xzf portal-v5-installer.tar.gz --no-same-owner --no-same-permissions
   bash v5/install/install.sh
 )
@@ -34,11 +34,11 @@
 
 Если `curl` отсутствует, сначала установите пакеты `curl` и `ca-certificates`.
 
-На v5.0.10 откройте «Обслуживание → Обновление портала». Оставьте тег пустым,
-нажмите «Скачать и проверить», затем отдельно подтвердите применение v5.1.0.
+На v5.1.0 откройте «Обслуживание → Обновление портала», нажмите
+«Проверить обновления» и выберите v5.1.1. Нажмите «Скачать и проверить подпись»,
+затем отдельно подтвердите применение.
 При недоступности GitHub загрузите подписанный `portal-v5-update.tar` вручную.
 [Аварийное обновление и откат по SSH](v5/install/README.md#обновление-ядра-v5).
-После обновления можно проверять GitHub и выбирать выпуск из списка с поиском.
 Фоновая проверка уведомляет о новой версии в обзоре; сама она ничего не устанавливает.
 Команды `portal-*` для [статуса, журналов, перезапуска и восстановления](v5/DEPLOY.md#службы-журналы-и-перезапуск)
 также приведены в панели «Обслуживание».
