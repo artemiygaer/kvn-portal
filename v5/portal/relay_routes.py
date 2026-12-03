@@ -165,7 +165,8 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
                                        name=request.form.get("domain", "").strip(),
                                        revision=request.form.get("revision", ""))
             label = ("Правило " + str(row["match"])) if row["match"] else "Без совпадения"
-            action = {"direct": "через A", "tunnel": "в туннель", "block": "блок"}.get(row["target"], "не определено")
+            action = {"direct": "напрямую через этот сервер", "tunnel": "в туннель",
+                      "block": "блок"}.get(row["target"], "не определено")
             suffix = ""
             if row["target"] == "tunnel":
                 if row["ipv6_blocked"]:
@@ -187,7 +188,7 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             return redirect(url_for("login"), code=303)
         try:
             relay = client.relay_status()
-            choices = client.relay_choices() if relay.get("enrolled") else {}
+            choices = client.relay_choices() if relay.get("settings") else {}
         except AgentUnavailable:
             relay, choices = None, {}
         return render_template("relay_sources.html", relay=relay, choices=choices, csrf=csrf_token())
@@ -279,8 +280,11 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             client.relay_save(rules=rules, priority=request.form.get("priority", ""),
                               enabled=request.form.get("enabled") == "yes", revision=request.form.get("revision", ""))
             flash("Настройки сохранены. Дождитесь подтверждения от службы маршрутизации.")
-        except AgentRejected:
-            flash("Проверьте порядок выходов или обновите страницу: конфигурация могла измениться.", "error")
+        except AgentRejected as exc:
+            if exc.code == "relay_activation_pending":
+                flash("Настройки сохранены, но запуск службы не подтверждён. Проверьте её журнал.", "error")
+            else:
+                flash("Проверьте правила, клиентские входы и список выходов, затем обновите страницу.", "error")
         except AgentUnavailable:
             flash("Локальная служба управления недоступна.", "error")
         except ValueError as exc:

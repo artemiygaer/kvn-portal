@@ -1,4 +1,4 @@
-<div class="relay-editor" data-rule-editor data-ru="{{ ru_rule }}">
+<div class="relay-editor" data-rule-editor data-ru="{{ ru_rule }}" data-tunnel="{{ 'yes' if relay.enrolled else 'no' }}">
   <h3>Правила по порядку</h3>
   <p id="relay-rules-help">Первое совпадение определяет выход. В одной карточке достаточно любого условия: например <code>geoip:ru</code>, <code>geosite:category-ru</code>, <code>domain:рф</code> или <code>ip:192.0.2.0/24</code>.</p>
   <div data-rule-cards hidden>
@@ -12,15 +12,16 @@
   <details data-rule-raw open>
     <summary>Текстовый режим</summary>
     <label>Правила <textarea name="rules" rows="6" maxlength="2300" spellcheck="false" aria-describedby="relay-rules-help">{{ relay.settings.rules }}</textarea></label>
-    <p>Формат: <code>a: domain:ru</code>, <code>tunnel: ip:192.0.2.0/24</code>, <code>block: domain:example.org</code>. <code>!</code> перед действием отключает строку.</p>
+    <p>Формат: <code>a: domain:ru</code>, <code>block: domain:example.org</code>{% if relay.enrolled %}, <code>tunnel: ip:192.0.2.0/24</code>{% endif %}. <code>!</code> перед действием отключает строку.</p>
   </details>
-  <p><strong>Без совпадения → туннель.</strong> Если все выходы недоступны, блокируется только назначенный в туннель трафик.</p>
+  {% if local %}<p><strong>Без совпадения — напрямую через этот сервер.</strong></p>
+  {% else %}<p><strong>Без совпадения — в туннель.</strong> Если все выходы недоступны, блокируется только назначенный в туннель трафик.</p>{% endif %}
   <p>Доменные правила видят ответы управляемого DNS. Внешний зашифрованный DNS и общий IP нескольких доменов ограничивают точность.</p>
   <template data-rule-template>
     <li class="panel">
       <h4 data-rule-title>Правило</h4>
       <label>Действие <select data-rule-action>
-        <option value="a">Через узел A</option><option value="tunnel">В туннель</option><option value="block">Заблокировать</option>
+        <option value="a">Напрямую через этот сервер</option>{% if relay.enrolled %}<option value="tunnel">В туннель</option>{% endif %}<option value="block">Заблокировать</option>
       </select></label>
       <label>Условия через пробел <textarea rows="2" data-rule-values spellcheck="false"></textarea></label>
       <label><input type="checkbox" data-rule-enabled checked> Правило активно</label>

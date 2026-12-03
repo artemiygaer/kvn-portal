@@ -12,8 +12,9 @@ from v5.core.release import UNIT_FILES
 UNIT_ROOT = Path("/etc/systemd/system")
 NAMES = {f"portal-{unit.removeprefix('kvn-v5-')}": unit for unit in UNIT_FILES}
 POLICY = "portal-relay-policy.service"
-# Меняем только точную копию штатной службы v5.0.10, не локальные правки.
+# Меняем только точные копии опубликованных служб, не локальные правки.
 _V5010_POLICY = "04974ebd5f7a9320ccd7973f9ff0d10ec7f55baaabf3541e63197b32bd92661e"
+_V510_POLICY = "133c285d177f84677b7c1d7b2e895f270723ea727cff7e6440a61176bd2e1d98"
 
 
 def _safe_info(path, kind):
@@ -44,20 +45,26 @@ def _migrate_policy(root):
     path = root / POLICY
     try:
         info = _safe_info(path, stat.S_ISREG)
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
+        info = None
+    except ValueError:
         return False
-    if not 0 < info.st_size <= 4096 or hashlib.sha256(path.read_bytes()).hexdigest() != _V5010_POLICY:
+    if info is not None and (not 0 < info.st_size <= 4096
+                             or hashlib.sha256(path.read_bytes()).hexdigest() not in (_V5010_POLICY, _V510_POLICY)):
         return False
     sample = Path(__file__).parents[1] / "network" / (POLICY + ".conf")
     stage = None
     try:
         with NamedTemporaryFile("wb", prefix=".portal-unit-", dir=root, delete=False) as out:
             stage = Path(out.name)
-            os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode))
+            os.fchmod(out.fileno(), 0o644 if info is None else stat.S_IMODE(info.st_mode))
             out.write(sample.read_bytes())
             out.flush()
             os.fsync(out.fileno())
-        os.replace(stage, path)
+        if info is None:
+            os.link(stage, path)
+        else:
+            os.replace(stage, path)
     finally:
         if stage is not None:
             stage.unlink(missing_ok=True)

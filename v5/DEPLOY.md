@@ -137,8 +137,9 @@ systemctl restart portal-web.service
   `portal-module-amneziawg.service` и другие `portal-module-*`: модули.
   Включайте и отключайте их через панель — она обновляет правила и порты вместе
   с состоянием модуля. Отсутствующий или отключённый модуль не должен слушать.
-- `portal-relay-policy.service`, `portal-relay-ИМЯ.service`: политика и выходы
-  только после настройки маршрутизации. Перезапуск выхода разрывает его соединение.
+- `portal-relay-policy.service`: клиентские правила, в том числе без туннеля;
+  `portal-relay-ИМЯ.service`: отдельный настроенный выход. Перезапуск выхода
+  разрывает его соединение.
 - Журнал заданий обновления: `journalctl -u '*-core-apply@*.service' -n 100 --no-pager`.
   Для конкретного экземпляра можно разрешить имя `portal-core-apply@БИЛЕТ.service`
   через `systemctl show -p Id --value`.

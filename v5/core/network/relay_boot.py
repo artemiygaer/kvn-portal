@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-from .relay_control import RelayStore, enrollment
+from .relay_control import RelayStore, enrollment, local_enrollment
 
 _INTERFACES = {"wireguard": "wg0", "amneziawg": "awg0"}
 _BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -17,9 +17,7 @@ def check(module, *, store=None, current_boot=boot_id):
     if module not in (*_INTERFACES, "xray"):
         raise ValueError("Неизвестный клиентский вход")
     store = store if store is not None else RelayStore()
-    enrolled = enrollment(store.config)
-    if enrolled is None:
-        return
+    enrolled = enrollment(store.config) or local_enrollment()
     state, _ = store.desired(enrolled)
     if not state["enabled"]:
         return

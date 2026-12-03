@@ -9,7 +9,7 @@ from v5.core.packages.github import GitHubPackages
 from v5.core.private_files import private_directory, read_private, write_private
 
 from .geodata import MAX_DATA, load_ips, load_sites
-from .relay_control import RelayStore, enrollment, enrollment_lock
+from .relay_control import RelayStore, enrollment, enrollment_document, enrollment_lock, local_enrollment
 
 KINDS = {"geoip": (load_ips, "ru"), "geosite": (load_sites, "category-ru")}
 _DIGEST = re.compile(r"[a-f0-9]{64}", re.ASCII)
@@ -44,9 +44,7 @@ def publish(kind, version, digest, body, *, store=None, source="upload"):
     store = store if store is not None else RelayStore()
     parser, preset = KINDS[kind]
     with enrollment_lock(store.config):
-        enrolled = enrollment(store.config)
-        if enrolled is None:
-            raise ValueError("Сначала зарегистрируйте выход")
+        enrolled = enrollment(store.config) or local_enrollment()
         _, policy = store.desired(enrolled)
         selected = frozenset({preset} | {tag for rule in policy.rules if rule.enabled for tag in getattr(rule, kind)})
         parser(body, selected, digest)
@@ -62,7 +60,7 @@ def publish(kind, version, digest, body, *, store=None, source="upload"):
             if sum(1 for _ in root.glob(kind + "-*.dat")) >= 6:
                 raise ValueError("Достигнут предел сохранённых поколений геобазы")
             write_private(path, body, replace=False)
-        state = json.loads(read_private(store.config, 16384))
+        state = enrollment_document(store.config)
         state["geo"][kind] = {"sha256": digest, "version": version, "source": source}
         write_private(store.config, json.dumps(state, ensure_ascii=True).encode("ascii"))
     return {"kind": kind, "version": version, "sha256": digest}

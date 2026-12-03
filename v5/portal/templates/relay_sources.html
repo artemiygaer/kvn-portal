@@ -2,12 +2,12 @@
 {% block title %}Клиентские входы и SSH-пользователи{% endblock %}
 {% block body %}
 <div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Клиентские входы</h1>
-<p>Политика меняет только исходящий трафик выбранных клиентов. Портал и административный SSH не переносятся в туннель.</p></div>
+<p>Правила меняют только исходящий трафик выбранных клиентов. Портал и административный SSH не затрагиваются.</p></div>
 <a class="button secondary" href="{{ url_for('relay_page') }}">К туннелям и правилам</a></div>
 {% for category, message in get_flashed_messages(with_categories=true) %}
 <p class="{{ 'alert' if category == 'error' else 'badge' }}" role="status">{{ message }}</p>
 {% endfor %}
-{% if relay and relay.enrolled %}
+{% if relay and relay.settings %}
 {% set selected = relay.settings.get('clients', {'interfaces': relay.legacy_interfaces, 'xray': false, 'ssh': []}) %}
 {% set modules = choices.get('modules', []) %}
 <section class="panel">
@@ -33,5 +33,5 @@
     <button>Сохранить выбор</button>
   </form>
 </section>
-{% else %}<p role="status">Сначала зарегистрируйте исходящий SSH TUN или проверьте службу управления.</p>{% endif %}
+{% else %}<p role="status">Служба управления недоступна.</p>{% endif %}
 {% endblock %}

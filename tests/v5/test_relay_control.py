@@ -14,7 +14,7 @@ from v5.core.maintenance import portal_rpc
 from v5.core.maintenance.portal_store import UpdateStoreError
 from v5.core.network.relay_boot import check as boot_guard
 from v5.core.network.relay_control import DEFAULT_RULES, RelayStore, enrollment, parse_rules
-from v5.core.network.relay_nft import tables
+from v5.core.network.relay_nft import ClientScope, tables
 from v5.core.network.relay_runtime import Runtime
 from v5.core.private_files import write_private
 from v5.portal.app import create_app
@@ -50,6 +50,84 @@ class RelayControlTests(TestCase):
         self.assertEqual(result["observed"]["active"], "d")
         self.assertNotIn("secret", result["observed"])
         self.assertNotIn("probe", result["peers"][0])
+
+    def test_local_policy_without_tun_and_explicit_transition(self):
+        peer_document = self.enrollment.read_bytes()
+        self.enrollment.unlink()
+        before = self.store.status()
+        self.assertFalse(before["enrolled"])
+        self.assertEqual(before["settings"]["rules"], "")
+        self.assertFalse(self.enrollment.exists())
+        self.assertFalse((self.root / "relay-settings.json").exists())
+        source = {"interfaces": ["wg0"], "xray": False, "ssh": []}
+        rules = "a: ip:192.0.2.2\nblock: ip:192.0.2.0/24 ip:2001:db8::/32"
+        self.store.save(rules=rules, priority="", enabled=True, revision=before["revision"], source_edit=source)
+        local = self.store.status()
+        self.assertTrue(local["settings"]["local"])
+        for address, action in (("192.0.2.2", "direct"), ("192.0.2.3", "block"),
+                                ("2001:db8::1", "block"), ("198.51.100.1", "direct")):
+            with self.subTest(address=address):
+                decision = self.store.preview(address=address, name="", revision=local["revision"])
+                self.assertEqual(decision["target"], action)
+                self.assertFalse(decision["ipv6_blocked"])
+        with self.assertRaisesRegex(ValueError, "подключённый выход"):
+            self.store.save(rules="tunnel: ip:192.0.2.0/24", priority="", enabled=True,
+                            revision=local["revision"])
+        self.assertEqual(self.store.status()["revision"], local["revision"])
+
+        # Подключение B само по себе не переключает сохранённую политику.
+        write_private(self.enrollment, peer_document)
+        self.assertTrue(self.store.status()["enrolled"])
+        self.assertEqual(self.store.status()["revision"], local["revision"])
+        self.assertEqual(self.store.preview(address="198.51.100.1", name="",
+                                           revision=local["revision"])["target"], "direct")
+        self.store.save(rules=rules, priority="b", enabled=True, revision=local["revision"])
+        state, policy = self.store.desired(enrollment(self.enrollment))
+        self.assertNotIn("local", state)
+        decision = policy.decide("198.51.100.1", client=True, ready={}, has_ip=None, has_domain=None)
+        self.assertEqual(decision.action, "block")
+
+    def test_local_runtime_no_probes_no_ip_rules_and_boot_guard(self):
+        self.enrollment.unlink()
+        state = self.store.status()
+        self.store.save(rules="block: ip:192.0.2.0/24", priority="", enabled=True, revision=state["revision"],
+                        source_edit={"interfaces": ["wg0"], "xray": False, "ssh": []})
+        with self.assertRaises(ValueError):
+            boot_guard("wireguard", store=self.store, current_boot=lambda: "test")
+        sources = Mock()
+        sources.evaluate.return_value = (ClientScope(interfaces=("wg0",)), ())
+        run, nft, probe = Mock(), Mock(), Mock()
+        from v5.core.network.relay_control import local_enrollment
+        runtime = Runtime(self.store, local_enrollment(), run=run, nft=nft, probe=probe, sources=sources)
+        self.assertTrue(runtime.tick())
+        run.assert_not_called()
+        probe.assert_not_called()
+        compiled = nft.apply_compiled.call_args.args[0]
+        self.assertIn("iifname", " ".join(compiled.commands))
+        self.assertIn("daddr @ip_0_4 drop", " ".join(compiled.commands))
+        self.assertNotIn("0x51000000", " ".join(compiled.commands))
+        boot_guard("wireguard", store=self.store, current_boot=lambda: runtime.boot)
+
+    def test_portal_shows_rules_sources_and_geodata_before_pairing(self):
+        self.enrollment.unlink()
+        rpc, backend = Mock(), Mock()
+        rpc.relay_status.side_effect = self.store.status
+        rpc.relay_choices.return_value = {"eligible": ["carl"], "modules": ["wireguard"]}
+        app = create_app({"session_key": "test", "allowed_hosts": ["localhost:8443"]},
+                         client=backend, core_update_client=rpc)
+        browser = app.test_client()
+        with browser.session_transaction(base_url=ORIGIN) as values:
+            values.update(admin=True, csrf="fixture")
+        base = "/network/relay"
+        page = browser.get(base, base_url=ORIGIN)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"data-rule-editor", page.data)
+        self.assertIn(b'<option value="block">', page.data)
+        self.assertNotIn(b'<option value="tunnel">', page.data)
+        self.assertNotIn(b'name="priority"', page.data)
+        self.assertIn(b'name="ssh" value="carl"', browser.get(base + "/sources", base_url=ORIGIN).data)
+        self.assertIn(b'name="base"', browser.get(base + "/data", base_url=ORIGIN).data)
+        self.assertFalse(self.enrollment.exists())
 
     def test_boot_guard_refuses_selected_interface_until_current_policy(self):
         revision = self.store.status()["revision"]

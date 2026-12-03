@@ -99,11 +99,11 @@ class Policy:
     def __post_init__(self) -> None:
         if (not isinstance(self.rules, tuple) or len(self.rules) > 128
                 or any(not isinstance(rule, Rule) for rule in self.rules)
-                or not isinstance(self.groups, tuple) or not 1 <= len(self.groups) <= 16
+                or not isinstance(self.groups, tuple) or len(self.groups) > 16
                 or any(not isinstance(group, ExitGroup) for group in self.groups)):
             raise ValueError("Некорректная схема политики")
         group_ids = {group.id for group in self.groups}
-        if (not isinstance(self.default, str) or self.default not in group_ids
+        if (not isinstance(self.default, str) or self.default not in group_ids | {A, BLOCK}
                 or len(group_ids) != len(self.groups)
                 or any(rule.target not in group_ids | {A, BLOCK} for rule in self.rules)):
             raise ValueError("Неизвестная группа выхода")

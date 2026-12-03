@@ -14,7 +14,7 @@ from v5.core.private_files import write_private
 
 from .geodata import load_ips, load_sites
 from .relay_boot import boot_id
-from .relay_control import RelayStore, enrollment
+from .relay_control import RelayStore, enrollment, local_enrollment
 from .relay_dns import DNSBook, DNSListener, ManagedDNS, dns_available
 from .relay_nft import MARK_MASK, ClientNftables, compile_policy, empty_policy, tables
 from .relay_switch import KernelSwitch
@@ -87,6 +87,7 @@ class Runtime:
         self.lock = RLock()
         self.revision = self.switcher = self.book = self.applied = None
         self.applied_sources = self.applied_geo = self.applied_enrollment = None
+        self.applied_enabled = False
         self.dns_listener = self.dns_values = self.dns_token = None
         self.devices = {peer.id: peer.device for peer in enrolled.peers}
         self.last_snapshot = None
@@ -141,6 +142,8 @@ class Runtime:
         if listener is None and any(rule.enabled and (rule.suffixes or rule.geosite) for rule in policy.rules):
             raise ValueError("Служба DNS не активна")
         reuse = (self.switcher is not None and self.applied.rules == policy.rules
+                 and self.applied.default == policy.default
+                 and tuple(group.id for group in self.applied.groups) == tuple(group.id for group in policy.groups)
                  and self.applied_sources == effective and self.applied_geo == self.enrolled.geo
                  and self.dns_values == self.enrolled.dns)
         if reuse:
@@ -186,6 +189,7 @@ class Runtime:
             self.revision, self.applied = revision, policy
             self.applied_sources, self.applied_geo = effective, self.enrolled.geo
             self.applied_enrollment = self.enrolled
+            self.applied_enabled = state["enabled"]
             selected = set(state["priority"].replace(",", " ").split())
             for peer in self.enrolled.peers:
                 self.run(("/usr/bin/systemctl", "--no-block", "start" if peer.id in selected else "stop", peer.unit),
@@ -212,6 +216,9 @@ class Runtime:
             ready = {peer.id: self.probe(peer) for peer in self.enrolled.peers if peer.id in names}
             self._observe(self.revision, ready, None, error)
             return error is None
+        if not self.applied.groups:
+            self._observe(self.revision, {}, None, error)
+            return error is None
         selected = set(self.applied.groups[0].peers)
         previous = self.applied_enrollment if self.applied_enrollment is not None else self.enrolled
         peers = tuple(peer for peer in previous.peers if peer.id in selected)
@@ -236,16 +243,19 @@ def main():
     if os.geteuid() != 0:
         raise SystemExit("Служба маршрутизации требует системных привилегий")
     store = RelayStore()
-    cfg = enrollment(store.config)
-    if cfg is None:
-        raise SystemExit("Маршрутизация не зарегистрирована")
+    cfg = enrollment(store.config) or local_enrollment()
     runtime = Runtime(store, cfg)
     notified = False
     while True:
         try:
-            if runtime.tick() and not notified:
-                notify_ready()
-                notified = True
+            if runtime.tick():
+                if not notified:
+                    notify_ready()
+                    notified = True
+                # Правила сняты, DNS и удалённых выходов нет: не держим
+                # фоновый процесс до следующей явной активации из панели.
+                if not runtime.applied_enabled and not runtime.enrolled.peers and runtime.dns_listener is None:
+                    return
         except (OSError, ValueError, subprocess.SubprocessError):
             # Фактическое состояние не выдаётся как новое успешное после ошибки.
             runtime._observe(runtime.revision, {}, None, "apply_failed")

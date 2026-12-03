@@ -2,25 +2,26 @@
 {% block title %}Туннели и правила{% endblock %}
 {% block body %}
 <div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Туннели и правила</h1>
-<p>Только выделенные клиентские подключения. Правила применяются сверху вниз. Без совпадения используется первый доступный туннель.</p></div></div>
+<p>Правила действуют сверху вниз и только для выбранных клиентов. Для прямого доступа и блокировки второй сервер не нужен.</p></div></div>
 <p><a class="button" href="{{ url_for('relay_pair_page') }}">Настроить новый туннель</a></p>
 <p><a href="{{ url_for('relay_pair_page', step='withdraw') }}">Отключить общий SSH-вход туннеля на B</a></p>
 {% for category, message in get_flashed_messages(with_categories=true) %}<p role="status" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ message }}</p>{% endfor %}
 {% include 'relay_telemetry.html' %}
-{% if relay is none %}<p class="alert" role="alert">Служба управления недоступна.</p>
-{% elif not relay.enrolled %}<section class="panel"><h2>Исходящие туннели не зарегистрированы</h2>
-<p>Зарегистрируйте узлы через мастер. До включения клиентской политики маршрутизация не меняется.</p>
-<p>Инструкция: <code>v5/core/network/relay.md</code> в документации проекта.</p></section>
+{% if not relay or not relay.settings %}<p class="alert" role="alert">Служба управления недоступна.</p>
 {% else %}
 {% set observation = relay.observed %}
+{% set local = relay.settings.get('local', not relay.enrolled) %}
 <section class="panel">
   <div class="section-heading"><h2>Выходы</h2><a class="button secondary" href="{{ url_for('relay_page') }}">Обновить состояние</a></div>
   {% if observation.error %}<p class="alert" role="alert">Служба не смогла применить настройки. Проверьте её журнал.</p>
+  {% elif local and observation.armed and observation.revision == relay.revision %}<p class="badge badge-ok" role="status">Локальные правила применены</p>
+  {% elif local and not relay.settings.enabled %}<p role="status">Локальные правила пока не включены.</p>
   {% elif not observation %}<p role="status">Нет свежего ответа от службы маршрутизации.</p>
   {% elif observation.revision != relay.revision %}<p role="status">Изменения сохранены, применение ещё не подтверждено.</p>
   {% elif observation.armed and not observation.active %}<p role="status">Нет доступного выхода. Трафик, назначенный в туннель, блокируется.</p>
   {% elif observation.active %}<p class="badge badge-ok" role="status">Активный выход: {{ observation.active }}</p>
   {% else %}<p role="status">Маршрутизация выключена.</p>{% endif %}
+  {% if not relay.enrolled %}<p>Удалённых выходов нет. Доступны прямой выход и блокировка.</p>{% endif %}
   {% if not telemetry or not telemetry.rows %}<ul>{% for peer in relay.peers %}<li><code>{{ peer.id }}</code> — {{ peer.interface }}{% if observation and peer.id in observation.ready %} · {{ 'доступен' if observation.ready[peer.id] else 'не отвечает' }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   <p>GeoIP: {{ relay.geo.get('geoip', 'не задан') }} · GeoSite: {{ relay.geo.get('geosite', 'не задан') }} · управляемый DNS: {{ 'настроен' if relay.dns else 'не задан' }}.</p>
   <p><a class="button secondary" href="{{ url_for('relay_data_page') }}">Геобазы и закрытый DNS</a></p>
@@ -31,8 +32,10 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ relay.revision }}">
     <label><input type="checkbox" name="enabled" value="yes"{% if relay.settings.enabled %} checked{% endif %}{% if relay.scoped is sameas false %} disabled{% endif %}> Включить системную маршрутизацию клиентов</label>
     {% if relay.scoped is sameas false %}<p>Клиентский вход не выбран. Туннель можно проверять без изменения маршрутов.</p>{% endif %}
+    {% if relay.enrolled %}
     <label>Выходы по приоритету <input name="priority" value="{{ relay.settings.priority }}" maxlength="160" aria-describedby="relay-order-help"></label>
-    <p id="relay-order-help">ID через запятую, слева направо. Удалите ID из списка, чтобы выключить этот туннель.</p>
+    <p id="relay-order-help">ID через запятую, слева направо. {% if local %}Укажите выходы и сохраните настройки, чтобы перейти из локального режима в туннельный.{% else %}Удалите ID из списка, чтобы исключить этот туннель.{% endif %}</p>
+    {% endif %}
     {% include 'relay_rule_editor.html' %}
     <label>Пароль администратора <input type="password" name="admin_password" autocomplete="current-password" required></label>
     <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю изменение выхода для клиентов</label>
@@ -51,5 +54,5 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
-{% if relay and relay.enrolled %}<script defer src="{{ url_for('static', filename='relay-rules.js') }}" integrity="{{ rules_integrity }}"></script>{% endif %}
+{% if relay and relay.settings %}<script defer src="{{ url_for('static', filename='relay-rules.js') }}" integrity="{{ rules_integrity }}"></script>{% endif %}
 {% endblock %}

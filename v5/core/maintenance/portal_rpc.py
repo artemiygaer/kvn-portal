@@ -76,7 +76,8 @@ def _relay_manage(operation, params, stream):
     if type(size) is not int or not 0 <= size <= MAX_DATA:
         raise UpdateStoreError("invalid_request")
     options = ("Type=exec", "RuntimeMaxSec=95s", "UMask=0077", "ProtectSystem=strict", "ProtectHome=yes",
-               "ReadWritePaths=/etc/kvn-v5/relay", "NoNewPrivileges=yes", "PrivateTmp=yes",
+               "ConfigurationDirectory=kvn-v5/relay", "ConfigurationDirectoryMode=0700",
+               "NoNewPrivileges=yes", "PrivateTmp=yes",
                "ProtectKernelModules=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes",
                "MemoryMax=180M", "TasksMax=5", "CapabilityBoundingSet=",
                "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" if params.get("source") == "loyalsoldier"
@@ -102,6 +103,16 @@ def _relay_manage(operation, params, stream):
         return json_object(result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError, PackageError):
         raise UpdateStoreError("relay_data_rejected") from None
+
+
+def _start_relay_policy():
+    # Только фиксированная служба; не принимает unit или команду из RPC.
+    try:
+        subprocess.run(("/usr/bin/systemctl", "--no-block", "enable", "--now", "portal-relay-policy.service"),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UpdateStoreError("relay_activation_pending") from exc
 
 
 def _ssh_accounts(action, params):
@@ -267,7 +278,10 @@ class PortalUpdateApplication:
         if method == "core.relay_status":
             return RelayStore().status()
         if method in ("core.relay_geo", "core.relay_dns"):
-            return _relay_manage(method.removeprefix("core.relay_"), params, stream)
+            result = _relay_manage(method.removeprefix("core.relay_"), params, stream)
+            if method == "core.relay_dns" and params["form"] is not None and result.get("saved") is True:
+                _start_relay_policy()
+            return result
         if method == "core.relay_choices":
             administrator = admin_login()
             result = self.ssh_accounts("list", {})
@@ -277,7 +291,7 @@ class PortalUpdateApplication:
         if method == "core.relay_sources":
             store = RelayStore()
             current = store.status()
-            if not current.get("enrolled") or current["revision"] != params["revision"]:
+            if current.get("revision") != params["revision"]:
                 raise UpdateStoreError("relay_invalid")
             sources = {key: params[key] for key in ("interfaces", "xray", "ssh")}
             state = current["settings"]
@@ -294,6 +308,8 @@ class PortalUpdateApplication:
                 store = RelayStore()
                 if "clients" in store.status().get("settings", {}):
                     result = _relay_configure(params)
+                    if params["enabled"] is True:
+                        _start_relay_policy()
                 else:
                     result = store.save(**params)
                 ok = True

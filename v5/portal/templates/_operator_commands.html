@@ -11,6 +11,6 @@ systemctl restart portal-web.service</code></pre>
     <li><code>portal-web.service</code>, <code>portal-agent.service</code>, <code>portal-gateway.service</code> — панель, агент, HTTP/HTTPS.</li>
     <li><code>portal-tls-renew.timer</code>, <code>portal-core-release-check.timer</code> — продление сертификатов и проверка релизов. Проверьте расписание: <code>systemctl list-timers --all</code>.</li>
     <li><code>portal-module-xray.service</code>, <code>portal-module-wireguard.service</code>, <code>portal-module-amneziawg.service</code> и другие <code>portal-module-*</code> — установленные модули. Включайте и отключайте их через панель, чтобы правила и порты менялись вместе с состоянием модуля.</li>
-    <li><code>portal-relay-policy.service</code>, <code>portal-relay-ИМЯ.service</code> — клиентская маршрутизация и отдельный выход. Существуют только после настройки; перезапуск выхода временно разрывает его соединение.</li>
+    <li><code>portal-relay-policy.service</code> — клиентские правила, в том числе без туннеля; <code>portal-relay-ИМЯ.service</code> — настроенный удалённый выход. Перезапуск выхода временно разрывает его соединение.</li>
   </ul>
 </section>

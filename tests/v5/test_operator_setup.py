@@ -47,8 +47,10 @@ class OperatorSetupTests(TestCase):
     def test_aliases_are_relative_and_idempotent(self):
         with TemporaryDirectory() as directory:
             root, reload = self.with_units(directory), Mock()
-            self.assertEqual(reconcile(root, reload=reload), (33, False))
+            self.assertEqual(reconcile(root, reload=reload), (33, True))
             self.assertEqual(reconcile(root, reload=reload), (0, False))
+            self.assertIn(b"ConditionPathExists=|/var/lib/kvn-v5/provision/relay-settings.json",
+                          (root / POLICY).read_bytes())
             reload.assert_called_once()
             self.assertEqual({name: os.readlink(root / name) for name in NAMES}, NAMES)
 

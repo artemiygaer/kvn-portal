@@ -10,6 +10,7 @@
   const status = editor.querySelector("[data-rule-status]");
   const add = editor.querySelector("[data-add-rule]");
   const preset = editor.querySelector("[data-ru-rule]");
+  const tunnel = editor.dataset.tunnel === "yes";
   const pattern = /^(!?)(a|tunnel|block):\s*(.*)$/u;
   let notes = [];
 
@@ -41,7 +42,7 @@
   function rebuild() {
     const lines = source.value.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
     const next = lines.filter(line => !line.startsWith("#")).map(line => line.match(pattern));
-    if (next.length > 32 || next.some(item => !item)) {
+    if (next.length > 32 || next.some(item => !item || (!tunnel && item[2] === "tunnel"))) {
       raw.open = true;
       cards.hidden = true;
       return false;
@@ -61,7 +62,7 @@
     by(row, "values").focus();
     status.textContent = "Правило добавлено.";
   }
-  add.addEventListener("click", () => addRule(["", "", "tunnel", ""]));
+  add.addEventListener("click", () => addRule(["", "", tunnel ? "tunnel" : "a", ""]));
   preset.addEventListener("click", () => addRule(editor.dataset.ru.match(pattern)));
   list.addEventListener("input", serialize);
   list.addEventListener("click", event => {

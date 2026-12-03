@@ -6,10 +6,10 @@ import os
 import sys
 
 from v5.core.packages.manifest import PackageError
-from v5.core.private_files import read_private, write_private
+from v5.core.private_files import write_private
 
 from .geodata import MAX_DATA
-from .relay_control import RelayStore, enrollment, enrollment_lock
+from .relay_control import RelayStore, enrollment, enrollment_document, enrollment_lock, local_enrollment
 from .relay_dns import dns_available
 from .relay_geodata import download, publish
 
@@ -47,14 +47,12 @@ def save_dns(form, *, store=None):
     if candidate is not None and not dns_available():
         raise ValueError("Для DNS нужен python3-dnspython")
     with enrollment_lock(store.config):
-        enrolled = enrollment(store.config)
-        if enrolled is None:
-            raise ValueError("Сначала зарегистрируйте выход")
+        enrolled = enrollment(store.config) or local_enrollment()
         state, policy = store.desired(enrolled)
         if candidate is None and state["enabled"] and any(
                 item.enabled and (item.suffixes or item.geosite) for item in policy.rules):
             raise ValueError("Активным правилам нужен DNS")
-        previous = json.loads(read_private(store.config, 16384))
+        previous = enrollment_document(store.config)
         previous["dns"] = candidate
         write_private(store.config, json.dumps(previous, ensure_ascii=True).encode("ascii"))
     return {"saved": True}

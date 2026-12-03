@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from .geodata import load_ips, load_sites
-from .relay_control import RelayStore, enrollment, settings
+from .relay_control import RelayStore, enrollment, local_enrollment, settings
 from .relay_nft import ClientNftables, compile_policy, tables
 from .relay_pam import install
 from .relay_runtime import command
@@ -41,9 +41,7 @@ def _selected(state):
 def prepare_scope(store, *, run=command, nft=None):
     @contextmanager
     def prepare(current, candidate):
-        enrolled = enrollment(store.config)
-        if enrolled is None:
-            raise ValueError("Туннели не зарегистрированы")
+        enrolled = enrollment(store.config) or local_enrollment()
         selected = _selected(candidate)
         if candidate.get("clients") is not None and candidate.get("clients") != current.get("clients"):
             chosen = candidate["clients"]
@@ -58,7 +56,7 @@ def prepare_scope(store, *, run=command, nft=None):
                 if effective.xray:
                     verify_xray_source(run)
                 _, policy = settings(candidate["rules"], candidate["priority"], True, enrolled,
-                                     clients=candidate["clients"])
+                                     clients=candidate["clients"], local=candidate.get("local", False))
                 ips = store.data(enrolled, policy, "geoip", load_ips)
                 sites = store.data(enrolled, policy, "geosite", load_sites)
                 if (sites or any(rule.enabled and rule.suffixes for rule in policy.rules)) and enrolled.dns is None:

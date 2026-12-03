@@ -12,7 +12,7 @@
 {% for category,message in get_flashed_messages(with_categories=true) %}
 <p class="{{ 'alert' if category == 'error' else 'badge' }}" role="status">{{ message }}</p>
 {% endfor %}
-{% if relay and relay.enrolled %}
+{% if relay and relay.settings %}
 <section class="panel">
   <h2>Геобазы</h2>
   {% for kind in ('geoip', 'geosite') %}
@@ -48,5 +48,5 @@
     </div>
   </form>
 </section>
-{% else %}<p role="status">Сначала зарегистрируйте исходящий туннель. Если он уже настроен, проверьте службу управления.</p>{% endif %}
+{% else %}<p role="status">Служба управления недоступна.</p>{% endif %}
 {% endblock %}

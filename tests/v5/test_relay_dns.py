@@ -16,7 +16,7 @@ from v5.core.network.geodata import GeoDataError, load_ips, load_sites
 from v5.core.network.relay_control import RelayStore, enrollment
 from v5.core.network.relay_geodata import download, publish
 from v5.core.network.relay_dns import DNSBook, ManagedDNS, serve_dns
-from v5.core.network.relay_manage import dns_settings
+from v5.core.network.relay_manage import dns_settings, save_dns
 from v5.core.network.relay_policy import A, ExitGroup, Policy, Rule
 from v5.core.network.relay_runtime import Runtime
 from v5.core.private_files import write_private
@@ -34,6 +34,21 @@ def dat(tag, *rows):
 
 
 class GeoDataTests(unittest.TestCase):
+    def test_publish_data_on_single_node(self):
+        with TemporaryDirectory() as work:
+            path = Path(work)
+            store = RelayStore(path, path / "enrollment.json")
+            geo = dat("RU", field(1, ip_address("192.0.2.0").packed) + field(2, 24))
+            publish("geoip", "2026-12-03", sha256(geo).hexdigest(), geo, store=store)
+            from unittest.mock import patch
+            with patch("v5.core.network.relay_manage.dns_available", return_value=True):
+                save_dns({"listen": "127.0.0.1", "port": 2053, "upstream": "9.9.9.9",
+                          "sources": "127.0.0.1/32"}, store=store)
+            state = store.status()
+            self.assertFalse(state["enrolled"])
+            self.assertTrue(state["dns"])
+            self.assertIn("geoip", state["geo"])
+
     def test_remote_base_has_fixed_source_and_tag(self):
         body = b"fixture database"
         digest = sha256(body).hexdigest()
