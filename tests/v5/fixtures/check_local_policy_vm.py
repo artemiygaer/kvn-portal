@@ -38,7 +38,19 @@ def reset_fixture(store):
     state = observed["settings"]
     assert state["local"] and state["rules"] == RULES
     assert state["clients"] == {"interfaces": [], "xray": False, "ssh": [USER]}
-    assert run("getent", "passwd", USER, check=False).returncode
+    accounts = Accounts()
+    rows = accounts.load()
+    assert set(rows) == {USER}
+    if run("getent", "passwd", USER, check=False).returncode == 0:
+        # Тайм-аут клиента мог оставить на VM его собственный дочерний SSH.
+        identity = accounts.account(USER, rows[USER])
+        run("loginctl", "terminate-user", USER, check=False, timeout=30)
+        run("pkill", "-TERM", "-u", str(identity.pw_uid), check=False)
+        for _ in range(10):
+            if not run("pgrep", "-u", str(identity.pw_uid), check=False).stdout.strip():
+                break
+            time.sleep(1)
+        run("userdel", "-r", "--", USER, timeout=35)
     store.save(rules=RULES, priority="", enabled=False, revision=observed["revision"])
     for _ in range(25):
         if run("systemctl", "is-active", "--quiet", "portal-relay-policy.service", check=False).returncode:
@@ -49,9 +61,6 @@ def reset_fixture(store):
     assert run("nft", "list", "table", "inet", "portal_client_routes", check=False).returncode
     with install(()):
         pass
-    accounts = Accounts()
-    rows = accounts.load()
-    assert set(rows) == {USER}
     accounts.save({})
     (store.root / "relay-settings.json").unlink()
 
