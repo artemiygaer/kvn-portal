@@ -1,10 +1,37 @@
 """Одна загрузка на процесс, без сохранения секретов и без фоновых задач в простое."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from threading import Lock
 from time import monotonic
 
 from .rpc import AgentUnavailable
+
+
+def background_reader():
+    # Не удерживаем запрос до тайм-аута шлюза. В простое потоков нет.
+    pending = {}
+    lock = Lock()
+
+    def read(key, callback, *args):
+        with lock:
+            for name, (task, started) in list(pending.items()):
+                if task.done() and monotonic() - started > 35:
+                    del pending[name]
+            if key not in pending:
+                if len(pending) >= 2:
+                    raise AgentUnavailable
+                executor = ThreadPoolExecutor(max_workers=1)
+                pending[key] = (executor.submit(callback, *args), monotonic())
+                executor.shutdown(wait=False)
+            task = pending[key][0]
+        if not wait((task,), timeout=3).done:
+            return None
+        with lock:
+            if key in pending and pending[key][0] is task:
+                del pending[key]
+        return task.result()
+
+    return read
 
 
 class Downloads:

@@ -2,6 +2,7 @@
 
 from flask import abort, flash, redirect, render_template, request, session, url_for
 
+from .jobs import background_reader
 from .rpc import AgentRejected, AgentUnavailable
 
 MESSAGES = {
@@ -24,12 +25,16 @@ def snapshot(client):
 
 
 def register_system_updates(app, client, csrf_token, require_csrf, verify_admin):
+    read = background_reader()
+
     @app.get("/maintenance/diagnostics")
     def diagnostics():
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         try:
-            data = client.diagnose()
+            data = read("diagnostics", client.diagnose)
+            if data is None:
+                return render_template("pending.html", target=url_for("diagnostics"), diagnostic=True)
         except AgentUnavailable:
             data = None
         return render_template("diagnostics.html", data=data)

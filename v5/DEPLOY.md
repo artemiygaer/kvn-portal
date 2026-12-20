@@ -153,7 +153,16 @@ python3 -m v5.core.maintenance diagnose
 ss -ltnp
 systemctl status nginx.service portal-gateway.service portal-web.service portal-agent.service --no-pager
 journalctl -u kvn-v5-gateway -u kvn-v5-web -u kvn-v5-agent -n 80 --no-pager
+journalctl -u portal-names.service -n 30 --no-pager
 ```
+
+В «Сервер → Диагностика» проверяются TCP/80, 443, 8443 и выбранный порт
+панели. «Нет слушателя» означает, что во время проверки порт не был занят.
+До первого сертификата TCP/443 может быть свободен, а TCP/8443 доступен
+только локально. Если владелец не подтверждён, сверяйте адрес и процесс
+через `ss -ltnp`: это не означает, что порт закрыт. После перезагрузки
+конфигурации повторите проверку, когда старые процессы nginx завершатся.
+Служба `portal-names.service` временная: завершение после операции штатно.
 
 Для контейнерного режима дополнительно проверьте `docker ps` и `systemctl status docker`.
 Контейнеры запускает systemd, вывод собирает journald. Не запускайте второй nginx.

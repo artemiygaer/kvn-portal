@@ -4,7 +4,7 @@ import socket
 import struct
 from subprocess import SubprocessError
 
-from .ssh import SS_COMMAND, _query
+from .ssh import SOCKET_QUERIES, _query
 
 
 def main():
@@ -13,7 +13,11 @@ def main():
             _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if uid != 0:
                 return
-            raw = _query(SS_COMMAND).encode("utf-8")
+            connection.settimeout(2)
+            command = SOCKET_QUERIES.get(connection.recv(1))
+            if command is None:
+                return
+            raw = _query(command).encode("utf-8")
             connection.sendall(b"OK\n" + raw)
         except (OSError, ValueError, SubprocessError):
             try:

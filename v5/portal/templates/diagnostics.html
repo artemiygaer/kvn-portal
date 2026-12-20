@@ -14,8 +14,11 @@
 {% endfor %}
 </section>
 <section class="panel"><h2>Порты портала</h2>
-{% for item in data.ports %}<div class="list-row"><strong>TCP/{{ item.port }}</strong><span>{{ item.owner }}</span></div>{% else %}<p>Слушатели не обнаружены.</p>{% endfor %}
-<p>Указаны локальные слушатели, включая аварийный вход. Доступ извне зависит от сетевого экрана.</p>
+{% for item in data.ports %}<div class="list-row"><strong>TCP/{{ item.port }}</strong>
+<span class="{{ 'badge badge-ok' if item.owner == 'portal-gateway' else 'alert' if item.owner in ('nginx.service', 'Несколько владельцев') else '' }}">{{ item.owner }}</span></div>{% endfor %}
+<p>TCP/8443 также используется для локального аварийного входа. До активации сертификата публичный HTTPS может не слушать. Доступ снаружи зависит от сетевого экрана.</p>
+{% if data.mask == 'masked' %}<p>Блокировка nginx.service штатная: сайт и панель обслуживает portal-gateway.</p>{% endif %}
+{% if data.ports|selectattr('owner','equalto','Слушает, владелец не подтверждён')|list %}<p>Для уточнения владельца выполните по SSH: <code>ss -lntp</code>.</p>{% endif %}
 <a href="{{ url_for('logs', source='gateway') }}">События HTTPS-шлюза</a>
 </section>
 </div>
@@ -24,6 +27,10 @@
 <p>Команда проверит конфигурацию nginx, HTTPS-вход и ответ агента. Запускайте от root на самом сервере.</p>
 <pre><code>cd /usr/local/lib/kvn-v5
 python3 -m v5.core.maintenance diagnose</code></pre>
+<details><summary>Ошибки изменения домена</summary>
+<pre><code>journalctl -u portal-names.service -n 30 --no-pager
+journalctl -u kvn-v5-gateway.service -n 30 --no-pager</code></pre>
+</details>
 <details><summary>Как восстановить доступ</summary><p>Если службы остановлены, запустите восстановление. Не отключайте сторонний веб-сервер, пока не выясните, какие сайты он обслуживает.</p>
 <pre><code>python3 -m v5.core.maintenance gateway-repair</code></pre>
 <p>При нестандартном каталоге укажите <code>--install-dir /root/ИМЯ</code> перед командой.</p></details>

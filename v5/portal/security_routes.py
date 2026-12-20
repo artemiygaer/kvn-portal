@@ -1,11 +1,8 @@
 """Входы и управление Fail2ban без доступа веб-процесса к журналу и firewall."""
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from threading import Lock
-from time import monotonic
-
 from flask import abort, flash, redirect, render_template, request, session, url_for
 from v5.core.maintenance.guard import JAILS, address, validate
+from .jobs import background_reader
 from .rpc import AgentUnavailable
 
 
@@ -21,31 +18,7 @@ MESSAGES = {
 
 
 def register_security(app, client, jobs, csrf_token, require_csrf, verify_admin):
-    # Не удерживаем запрос до тайм-аута шлюза. В простое потоков нет.
-    pending = {}
-    lock = Lock()
-
-    def read(key, callback, *args):
-        with lock:
-            for name, (task, started) in list(pending.items()):
-                if task.done() and monotonic() - started > 35:
-                    del pending[name]
-            if key not in pending:
-                if len(pending) >= 2:
-                    raise AgentUnavailable
-                executor = ThreadPoolExecutor(max_workers=1)
-                pending[key] = (executor.submit(callback, *args), monotonic())
-                executor.shutdown(wait=False)
-            task = pending[key][0]
-        try:
-            data = task.result(timeout=3)
-        except TimeoutError:
-            return None
-        finally:
-            with lock:
-                if task.done() and key in pending and pending[key][0] is task:
-                    del pending[key]
-        return data
+    read = background_reader()
 
     @app.get("/access/entries")
     def auth_log():

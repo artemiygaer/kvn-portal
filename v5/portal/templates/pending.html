@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block body %}
 <section data-job-poll class="panel">
-{% if reading %}<h1>Проверка входов</h1><p role="status">Получаем актуальные данные с сервера…</p>
+{% if diagnostic %}<h1>Диагностика сервера</h1><p role="status">Проверяем службы и владельцев портов…</p>
+{% elif reading %}<h1>Проверка входов</h1><p role="status">Получаем актуальные данные с сервера…</p>
 {% elif guard %}<h1>Защита входа</h1><p role="status">Fail2ban: ждём результата операции на сервере.</p>
 {% elif names %}<h1>Изменение настроек панели</h1><p role="status">Ожидаем подтверждения сервера.</p>
 {% else %}<h1>Загрузка с GitHub</h1>

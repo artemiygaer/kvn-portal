@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import syslog
 import unicodedata
 
 from v5.core.private_files import write_private
@@ -14,9 +15,16 @@ from v5.core.tls.gateway import admin_hosts
 from v5.core.tls.identity import TLSIdentity
 from v5.core.tls.probe import check_nginx, reload_nginx, verify_gateway_revision, verify_pair
 from v5.core.tls.queue import registry, TLSQueue, TLS_QUEUE
-from v5.core.tls.transaction import CertificateStore, publish_gateway
+from v5.core.tls.transaction import CertificateStore, GatewayApplyError, publish_gateway
 from .access import _replace, _sync_dir
 from .backup import read_owned
+
+
+RESULTS = frozenset({
+    "saved", "busy", "changed", "check_https", "current", "invalid", "failed", "in_use",
+    "duplicate", "limit", "missing", "no_certificate", "registry_mismatch", "permission",
+    "config_invalid", "apply_rolled_back", "rollback_unconfirmed", "job_failed", "timeout",
+})
 
 
 def revision(hosts, title):
@@ -39,18 +47,27 @@ def run_job(params):
     from .portal_apply import install_location
     install = install_location()
     validate(params["action"], params["value"])
+    # Только системный nginx -t открывает PID-файл и проверяет привязку TCP/80,443.
+    native_test = params["action"] != "title" and not Path("/etc/kvn-v5/container-mode").is_file()
+    runtime = " /run/kvn-v5-gateway" if native_test else ""
+    bind = " CAP_NET_BIND_SERVICE" if native_test else ""
     options = ("Type=exec", "RuntimeMaxSec=200s", "UMask=0077", "ProtectSystem=strict", "ProtectHome=read-only",
-               f"ReadWritePaths={install} /etc/kvn-v5/gateway /etc/kvn-v5/web /var/lib/kvn-v5/packages {TLS_QUEUE}",
+               f"ReadWritePaths={install} /etc/kvn-v5/gateway /etc/kvn-v5/web /var/lib/kvn-v5/packages {TLS_QUEUE}{runtime}",
                "PrivateTmp=yes", "NoNewPrivileges=yes", "ProtectKernelModules=yes", "ProtectKernelTunables=yes",
                "InaccessiblePaths=-/run/docker.sock -/run/containerd/containerd.sock", "MemoryMax=80M", "TasksMax=12",
-               "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", "CapabilityBoundingSet=CAP_CHOWN")
+               "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", "CapabilityBoundingSet=CAP_CHOWN" + bind)
     command = ("/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--unit=portal-names",
                "--working-directory=/usr/local/lib/kvn-v5", *(part for item in options for part in ("-p", item)),
                "/usr/bin/python3", "-B", "-m", "v5.core.maintenance.names")
-    result = subprocess.run(command, input=json.dumps(params).encode(), timeout=215, check=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        result = subprocess.run(command, input=json.dumps(params).encode(), timeout=215, check=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return {"code": "timeout"}
+    except (OSError, subprocess.SubprocessError):
+        return {"code": "job_failed"}
     code = result.stdout.strip().decode("ascii")
-    if code not in ("saved", "busy", "changed", "check_https", "current", "invalid", "failed", "in_use"):
+    if code not in RESULTS:
         raise ValueError
     return {"code": code}
 
@@ -73,17 +90,19 @@ def apply(params, install, root, gid):
     access = load_access(root / "access.json")
     ids, ipv6 = registry(source)
     if config["allowed_hosts"] != admin_hosts(ids, access):
-        return "changed"
+        return "registry_mismatch"
     old_ids, old_record = read_owned(source, 0o600), read_owned(record, 0o600)
     item = TLSIdentity(value, False)
     names = list(ids[1:])
     if action == "add":
-        if len(names) >= 16 or item in names:
-            return "invalid"
+        if item in names:
+            return "duplicate"
+        if len(names) >= 16:
+            return "limit"
         names.append(item)
     else:
         if item not in names:
-            return "invalid"
+            return "missing"
         if action == "remove" and params["origin"] == f"{value}:{access.port}":
             return "current"
         names.remove(item)
@@ -92,6 +111,8 @@ def apply(params, install, root, gid):
     updated = (ids[0], *names)
     controller = GatewayController(gateway / "nginx.conf", CertificateStore(gateway / "certs"), ids, ipv6=ipv6)
     original, index, network = controller._snapshot()
+    if action == "add" and any(route.route.sni == value for route in network.routes):
+        return "in_use"
     old_active = None
     if action == "remove":
         if any(route.route.sni == value for route in network.routes):
@@ -100,7 +121,7 @@ def apply(params, install, root, gid):
     if action == "primary" or (action == "remove" and old_active):
         target = item if action == "primary" else updated[1] if names else updated[0]
         if target.slot not in index:
-            return "check_https"
+            return "no_certificate"
         try:
             verify_pair(controller.store.load(target, index[target.slot]))
         except (ValueError, OSError):
@@ -143,9 +164,19 @@ def main():
             return apply(params, install, Path("/etc/kvn-v5"), grp.getgrnam("kvn-v5-web").gr_gid)
     except (QueueBusy, BlockingIOError):
         return "busy"
+    except GatewayApplyError as exc:
+        return "changed" if exc.code == "revision_changed" else exc.code
+    except PermissionError:
+        return "permission"
+    except subprocess.TimeoutExpired:
+        return "timeout"
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
         return "failed"
 
 
 if __name__ == "__main__":
-    print(main())
+    code = main()
+    if code not in ("saved", "busy", "duplicate", "limit", "missing", "no_certificate", "current"):
+        syslog.openlog("portal-names")
+        syslog.syslog(syslog.LOG_WARNING, "Результат изменения адресов: " + code)
+    print(code)

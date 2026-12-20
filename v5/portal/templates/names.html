@@ -6,7 +6,10 @@
 {% endmacro %}
 {% block body %}
 <p class="eyebrow">Доступ</p><h1>Имя и домены</h1>
-{% for msg in get_flashed_messages() %}<p role="status" class="alert">{{ msg }}</p>{% endfor %}
+{% for category,msg in get_flashed_messages(with_categories=true) %}
+{% if category == 'success' %}<p role="status" class="badge badge-ok">{{ msg }}</p>
+{% else %}<div role="alert" class="alert">{{ msg }} <a href="{{ url_for('diagnostics') }}">Диагностика</a></div>{% endif %}
+{% endfor %}
 <section class="panel"><h2>Название панели</h2>
 <p>Для заголовка и вкладки браузера. Имя Debian и общедоступная страница не изменятся.</p>
 <form method="post"><label>Название <input name="value" maxlength="60" value="{{ g.portal_title }}" placeholder="Панель управления"></label>
@@ -27,6 +30,7 @@
 <button name="action" value="remove" class="secondary">Удалить домен</button>
 {% else %}<p>Чтобы удалить этот домен, войдите через другой адрес.</p>{% endif %}
 </form></details></div>{% endfor %}
-<form method="post"><label>Новый домен <input name="value" placeholder="new-name.example.com" maxlength="253" required></label>
+<form method="post"><label>Новый домен <input name="value" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="new-name.example.com" maxlength="253" required></label>
+<small>Только имя, без https://, порта и пути. Добавление не меняет основной адрес и не выпускает сертификат.</small>
 {{ confirm() }}<button name="action" value="add">Добавить домен</button></form></section>
 {% endblock %}

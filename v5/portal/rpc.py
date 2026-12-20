@@ -170,7 +170,7 @@ class CoreUpdateClient(HostClient):
         return self._request("core.module_catalog", {}, timeout=48)
 
     def diagnose(self):
-        return self._request("core.diagnose", {}, timeout=12)
+        return self._request("core.diagnose", {}, timeout=30)
 
     def relay_status(self) -> dict:
         return self._request("core.relay_status", {}, timeout=8)

@@ -29,6 +29,8 @@ _WHO = re.compile(r"^([a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,63}\$?)\s+(pts/[0-9]{1,8})\s
                   r"[0-9]{2}:[0-9]{2}\s+\(([^()\s]+)\)\s*$", re.ASCII)
 SOCKET = "/run/kvn-v5-observer.sock"
 SS_COMMAND = ("/usr/bin/ss", "-HntOeip", "state", "established")
+LISTEN_COMMAND = ("/usr/bin/ss", "-HlntOep")
+SOCKET_QUERIES = {b"S": SS_COMMAND, b"L": LISTEN_COMMAND}
 
 
 def session_id(value):
@@ -227,12 +229,14 @@ def _endpoint(value):
 
 
 def _socket_query(argv):
-    if tuple(argv) != SS_COMMAND:
+    request = next((key for key, command in SOCKET_QUERIES.items() if tuple(argv) == command), None)
+    if request is None:
         raise ValueError("Недопустимый источник соединений")
     data = bytearray()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(5)
         connection.connect(SOCKET)
+        connection.sendall(request)
         while True:
             chunk = connection.recv(min(16384, MAX_OUTPUT + 4 - len(data)))
             if not chunk:

@@ -1,6 +1,7 @@
 """Владение HTTP-входом. Никогда не останавливаем чужой процесс по номеру порта."""
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -73,9 +74,9 @@ def migrate():
     return None
 
 
-def listeners():
+def listeners(*, include_empty=False):
     ports = {80, 443, 8443, load_access().port}
-    result = {}
+    result = {port: set() for port in ports} if include_empty else {}
     for family in ("tcp", "tcp6"):
         path = Path("/proc/net") / family
         if not path.exists():
@@ -115,26 +116,74 @@ def valid():
         return False
 
 
+def _gateway_pid(state, docker):
+    if not docker:
+        return state.get(GATEWAY, {}).get("MainPID", "0")
+    # MainPID службы в этом режиме принадлежит клиенту Docker, а не nginx.
+    from .containers import DOCKER, run
+    try:
+        info = run(*DOCKER, "inspect", "--type=container", "--format",
+                   '{{index .Config.Labels "portal.core"}}:{{.State.Pid}}',
+                   "portal-gateway", timeout=4, capture_output=True)
+        role, _, pid = info.stdout.decode("ascii").strip().partition(":")
+        if role == "gateway" and pid.isdecimal():
+            return pid
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        pass
+    return "0"
+
+
+def _observed_sockets():
+    """Веб-RPC не может читать чужие fd: сопоставляем inode через закрытый TCP-наблюдатель."""
+    from v5.core.observability.ssh import LISTEN_COMMAND, _socket_query
+    owners = {}
+    try:
+        raw = _socket_query(LISTEN_COMMAND)
+    except (OSError, ValueError):
+        return owners
+    for line in raw.splitlines():
+        inode = re.search(r"\bino:([1-9][0-9]*)\b", line)
+        if not inode or not line.startswith("LISTEN "):
+            continue
+        for pid in re.findall(r'",pid=([1-9][0-9]*),fd=[0-9]+\)', line):
+            owners.setdefault(pid, set()).add(inode[1])
+    return owners
+
+
+def _port_report(sockets, own, vendor):
+    rows = []
+    for port, values in sorted(sockets.items()):
+        if not values:
+            owner = "Нет слушателя"
+        elif values <= own:
+            owner = "portal-gateway"
+        elif values <= vendor:
+            owner = "nginx.service"
+        elif values & (own | vendor):
+            owner = "Несколько владельцев"
+        else:
+            owner = "Слушает, владелец не подтверждён"
+        rows.append({"port": port, "owner": owner})
+    return rows
+
+
 def report(*, local=True):
     state = units()
-    sockets = listeners()
-    own = _sockets(state.get(GATEWAY, {}))
-    if local and (CONFIG / "container-mode").is_file():
-        from .containers import DOCKER, own as owned_name
-        try:
-            pid = _call(*DOCKER, "inspect", "--type=container", "--format", "{{.State.Pid}}",
-                        owned_name("gateway"), timeout=15).stdout.strip()
-            own = _sockets({"MainPID": pid})
-        except (OSError, RuntimeError, subprocess.SubprocessError):
-            pass
-    vendor = _sockets(state.get(VENDOR, {}))
+    docker = (CONFIG / "container-mode").is_file()
+    pid = _gateway_pid(state, docker)
+    sockets = listeners(include_empty=True)
+    vendor_row = state.get(VENDOR, {})
+    if local:
+        own, vendor = _sockets({"MainPID": pid}), _sockets(vendor_row)
+    else:
+        owners = _observed_sockets()
+        own = owners.get(pid, set())
+        vendor = owners.get(vendor_row.get("MainPID"), set())
     return {"services": {name.replace("kvn-v5-", "portal-"): state.get(name, {}).get("ActiveState", "unknown")
                          for name in (GATEWAY, WEB, AGENT, VENDOR)},
             "mask": state.get(VENDOR, {}).get("UnitFileState", "unknown"),
-            "ports": [{"port": port, "owner": "portal-gateway" if values <= own else
-                       "nginx.service" if values & vendor else "не определён"}
-                      for port, values in sorted(sockets.items())],
-            "docker": (CONFIG / "container-mode").is_file(),
+            "ports": _port_report(sockets, own, vendor),
+            "docker": docker,
             "free": shutil.disk_usage("/").free, "config": valid() if local else None}
 
 

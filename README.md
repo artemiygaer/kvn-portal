@@ -6,13 +6,13 @@
 в Docker, агент — на хосте. Нужные модули устанавливаются, включаются
 и отключаются через панель; конфигурация при отключении сохраняется.
 
-Актуальный выпуск: [**v5.2.1**](https://github.com/artemiygaer/kvn-portal/releases/tag/v5.2.1).
+Актуальный выпуск: [**v5.2.2**](https://github.com/artemiygaer/kvn-portal/releases/tag/v5.2.2).
 Для переноса пользователей между порталами используйте экспорт и импорт `.kvn`.
 
 ## Установка и обновление
 
 **Обновление через панель.** Откройте «Обслуживание → Обновление портала»,
-нажмите «Проверить обновления» и выберите v5.2.1. Нажмите «Скачать и проверить
+нажмите «Проверить обновления» и выберите v5.2.2. Нажмите «Скачать и проверить
 подпись», затем отдельно подтвердите применение. При недоступности GitHub
 загрузите подписанный `portal-v5-update.tar` вручную.
 
@@ -37,8 +37,8 @@ Fail2ban устанавливается и включается отдельно
   work=$(mktemp -d)
   cd "$work"
   curl --disable -fL --proto '=https' --proto-redir '=https' -o portal-v5-installer.tar.gz \
-    https://github.com/artemiygaer/kvn-portal/releases/download/v5.2.1/portal-v5-installer.tar.gz
-  echo '775514e83d3bea272c5c8b080c781ef3db8241f8769c3c3d112af9758031afb6  portal-v5-installer.tar.gz' | sha256sum -c -
+    https://github.com/artemiygaer/kvn-portal/releases/download/v5.2.2/portal-v5-installer.tar.gz
+  echo 'f31ae07aed7aba057ef95ec1fa3e310a4ce801b6a8b80f929fd796e0e1fd058f  portal-v5-installer.tar.gz' | sha256sum -c -
   tar -xzf portal-v5-installer.tar.gz --no-same-owner --no-same-permissions
   bash v5/install/install.sh
 )
