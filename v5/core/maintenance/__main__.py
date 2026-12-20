@@ -63,6 +63,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install-dir", default=DEFAULT_INSTALL, help="Каталог, выбранный при установке")
     sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("diagnose", help="Проверить службы, конфигурацию и порты шлюза")
+    runtime = sub.add_parser("runtime", help="Переключить способ запуска портала с проверкой HTTPS")
+    runtime.add_argument("mode", choices=("docker", "native"))
+    runtime.add_argument("--offline", action="store_true", help="Использовать загруженные образы и каталог /var/cache/portal-wheels")
+    repair = sub.add_parser("gateway-repair", help="Проверить защиту и восстановить доступ")
+    repair.add_argument("--take-over-default", action="store_true", help="Остановить только стандартный неизменённый nginx Debian")
     sub.add_parser("backup", help="Создать root-only копию конфигурации ядра")
     check = sub.add_parser("verify", help="Проверить состав и контрольные суммы копии")
     check.add_argument("archive")
@@ -88,7 +94,19 @@ def main(argv=None) -> int:
     ok = False
     try:
         with locked(install):
-            if args.action == "verify":
+            if args.action == "runtime":
+                from . import containers
+                with runtime_lock(STATE / "packages"):
+                    containers.switch(args.mode == "docker", offline=args.offline)
+                print("Режим:", args.mode, "HTTPS и агент проверены.")
+            elif args.action in ("diagnose", "gateway-repair"):
+                from . import gateway_guard
+                print(json.dumps(gateway_guard.report(), ensure_ascii=False, indent=2))
+                if args.action == "gateway-repair" and not gateway_guard.protect(takeover=args.take_over_default):
+                    raise UpdateError("Штатная служба nginx не изменена: проверьте владельца портов и сторонние сайты.")
+                gateway_guard.check(recover=args.action == "gateway-repair")
+                print("Вход через HTTPS и агент отвечают.")
+            elif args.action == "verify":
                 entries = backup.load(copies, args.archive, args.sha256)
                 print(f"Копия проверена. Файлов: {len(entries)}. Сервер не изменён.")
             elif args.action == "backup":

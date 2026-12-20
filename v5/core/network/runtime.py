@@ -55,7 +55,7 @@ class NetworkRuntime:
             if not any(binding.overlaps(item) for item in before):
                 check_binding(binding)
         if plan.routes:
-            if not Path(STREAM_MODULE).is_file():
+            if not Path("/etc/kvn-v5/container-mode").exists() and not Path(STREAM_MODULE).is_file():
                 raise NetworkConflict("nginx_stream_dependency_missing")
             if not self.gateway.active():
                 raise NetworkConflict("gateway_tls_required")

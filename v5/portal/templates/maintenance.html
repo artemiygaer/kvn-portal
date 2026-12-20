@@ -2,6 +2,7 @@
 {% block title %}Обслуживание{% endblock %}
 {% block body %}
 <h1>Обслуживание</h1>
+<p><a class="button secondary" href="{{ url_for('diagnostics') }}">Диагностика сервера и портов</a></p>
 <p>Ядро {{ 'v' ~ version if version else 'v5 без метки выпуска' }} · версия API {{ core_api }}</p>
 <p><a href="#services-help">Команды служб и журналы</a> · <a href="#update-title">Обновление и откат</a></p>
 <section class="panel" aria-labelledby="console-title">

@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 import threading
+import platform
 
 
 class HostStatus:
@@ -11,6 +12,7 @@ class HostStatus:
         self.disk = disk
         self._lock = threading.Lock()
         self._previous_cpu = None
+        self.identity = {"name": platform.node(), "kernel": platform.release()}
 
     def _cpu(self):
         line = (self.proc / "stat").read_text(encoding="ascii").splitlines()[0].split()
@@ -49,6 +51,7 @@ class HostStatus:
             disk = shutil.disk_usage(self.disk)
             return {
                 "cpu_percent": self._cpu(),
+                "server": self.identity,
                 "memory": self._memory(),
                 "disk": {"total_bytes": disk.total, "free_bytes": disk.free},
                 "network": self._network(),

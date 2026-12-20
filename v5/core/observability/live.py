@@ -37,8 +37,18 @@ class Observer:
             return fallback, True
 
     def ssh_snapshot(self):
-        summary = self.snapshot(include_processes=False)
-        return {key: summary[key] for key in ("captured_at", "ssh", "ssh_partial")}
+        # logind уже знает адрес и время. /proc и сокеты нужны только для резервного поиска.
+        (sessions, partial), failed = self._source(self.sources[1], ([], False))
+        if failed:
+            summary = self.snapshot(include_processes=False)
+            return {key: summary[key] for key in ("captured_at", "ssh", "ssh_partial")}
+        stamp, uptime = int(self.wall()), self.uptime()
+        rows = []
+        for item in sessions:
+            age = max(0, int(uptime - item.started_us / 1_000_000))
+            rows.append({"user": item.user, "ip": item.address, "age_seconds": age,
+                         "started_at": max(0, stamp - age)})
+        return {"captured_at": stamp, "ssh": rows, "ssh_partial": partial}
 
     def snapshot(self, session_id=None, *, include_processes=True):
         current = self.clock()

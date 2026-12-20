@@ -91,6 +91,14 @@ class Systemd:
                               stderr=subprocess.DEVNULL, check=check, timeout=timeout, cwd=cwd, **identity)
 
     def validate(self, directory):
+        if (self.config / "container-mode").exists():
+            from .containers import SYSTEMD, overrides
+            # На чистом хосте нет /usr/sbin/nginx и gunicorn. Проверяем итоговые units.
+            for path, body in overrides().items():
+                if path.parent != SYSTEMD:
+                    dropin = directory / path.relative_to(SYSTEMD)
+                    dropin.parent.mkdir()
+                    dropin.write_text(body)
         self.run("/usr/bin/systemd-analyze", "verify", *(str(directory / unit) for unit in UNIT_FILES))
 
     def triggers(self):
@@ -98,6 +106,10 @@ class Systemd:
             SYSTEMCTL, "is-active", "--quiet", unit, check=False).returncode == 0)
 
     def quiesce(self):
+        if (self.config / "container-mode").exists():
+            from .containers import deps
+            if not deps().is_dir():
+                raise UpdateError("Сначала восстановите зависимости веб-контейнера.")
         active = self.triggers()
         if active:
             self.run(SYSTEMCTL, "stop", *active)
@@ -114,6 +126,11 @@ class Systemd:
         self.run(SYSTEMCTL, "reset-failed", *_WEB, check=False)
         self.run(SYSTEMCTL, "start", *_WEB)
         wait_login(self.config)
+        self.verify_agent()
+        if triggers:
+            self.run(SYSTEMCTL, "start", *triggers)
+
+    def verify_agent(self):
         # Отдельная проверка RPC от настоящего UID веб-процесса.
         web = pwd.getpwnam("kvn-v5-web")
         try:
@@ -124,8 +141,6 @@ class Systemd:
                      timeout=25, cwd=LIVE, user=web.pw_uid, group=web.pw_gid, extra_groups=())
         except subprocess.SubprocessError as exc:
             raise UpdateError("HTTPS отвечает, но локальный RPC веб-службы не подтвердился.") from exc
-        if triggers:
-            self.run(SYSTEMCTL, "start", *triggers)
 
 
 class CoreUpdate:
@@ -260,6 +275,9 @@ class CoreUpdate:
     def recover(self, *, previous=False):
         private_directory(self.root)
         if previous:
+            if (Path("/etc/kvn-v5/container-mode").exists() and
+                    not (self.previous / "tree/v5/core/maintenance/containers.py").is_file()):
+                raise UpdateError("Сначала переключите портал на runtime native: старая версия не поддерживает Docker.")
             if self.pending.exists() or self.pending.is_symlink():
                 raise UpdateError("Сначала завершите прерванное обновление без --previous.")
             row = self._journal(self.previous)

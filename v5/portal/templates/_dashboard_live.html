@@ -1,0 +1,31 @@
+<div data-live-panel>
+{% if status %}
+{% if status.server %}<p class="host-meta"><span class="badge badge-ok">Агент доступен</span> {{ status.server.name }} · Linux {{ status.server.kernel }}</p>{% else %}<span class="badge badge-ok">Агент доступен</span>{% endif %}
+<dl class="metrics">
+  <div class="panel"><dt data-stat="cpu" data-value="{{ status.cpu_percent if status.cpu_percent is not none else '' }}">CPU</dt><dd>{{ ('%.1f'|format(status.cpu_percent)) ~ ' %' if status.cpu_percent is not none else 'Нет второй выборки' }}</dd></div>
+  <div class="panel"><dt data-stat="memory" data-value="{{ status.memory.available_bytes }}">Свободная память</dt><dd>{{ '%.0f'|format(status.memory.available_bytes / 1048576) }} МиБ</dd></div>
+  <div class="panel"><dt>Свободный диск</dt><dd>{{ '%.1f'|format(status.disk.free_bytes / 1073741824) }} ГиБ</dd></div>
+  <div class="panel"><dt>Время работы</dt><dd>{% set t=status.uptime_seconds|int %}{% if t >= 86400 %}{{ t // 86400 }} д {% endif %}{{ t // 3600 % 24 }} ч {{ t // 60 % 60 }} мин</dd></div>
+  <div class="panel"><dt data-stat="rx" data-value="{{ status.network.received_bytes }}">Сеть · принято</dt><dd>{{ '%.1f'|format(status.network.received_bytes / 1048576) }} МиБ</dd></div>
+  <div class="panel"><dt data-stat="tx" data-value="{{ status.network.sent_bytes }}">Сеть · отправлено</dt><dd>{{ '%.1f'|format(status.network.sent_bytes / 1048576) }} МиБ</dd></div>
+</dl>
+{% else %}<p role="status" class="alert">Агент недоступен. Попробуйте обновить страницу позже.</p>{% endif %}
+<section class="panel">
+  <div class="section-heading"><h2>Активные SSH-сеансы</h2>{% if ssh_rows is not none %}<span class="badge">{{ ssh_rows | length }}</span>{% endif %}</div>
+  {% if ssh_rows is none %}<p role="status">Не удалось получить список SSH-сеансов.</p>
+  {% else %}
+  {% if ssh_partial %}<p role="status">Список подключений может быть неполным.</p>{% endif %}
+  {% if ssh_rows %}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Активные SSH-сеансы"><table>
+    <thead><tr><th scope="col">Пользователь</th><th scope="col">IP</th><th scope="col">Подключение</th><th scope="col">В сети</th></tr></thead>
+    <tbody>{% for row in ssh_rows %}
+      {% set elapsed = row.age_seconds %}
+      <tr><td>{{ row.user }}</td><td><code>{{ row.ip or '—' }}</code></td><td>{{ row.connected_at }}</td>
+        <td>{% if elapsed >= 86400 %}{{ elapsed // 86400 }} д {% endif %}{% if elapsed >= 3600 %}{{ (elapsed // 3600) % 24 }} ч {% endif %}{% if elapsed >= 60 %}{{ (elapsed // 60) % 60 }} мин{% else %}{{ elapsed }} с{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p>Активные SSH-сеансы не обнаружены.</p>{% endif %}
+  {% endif %}
+  <a class="button secondary" href="{{ url_for('observability') }}">Подробнее о сеансах</a>
+</section>
+</div>

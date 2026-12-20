@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Модули сервера{% endblock %}
+{% block body %}
+<p class="eyebrow">Сервисы</p><h1>Установленные модули</h1>
+<div class="actions"><a class="button" href="{{ url_for('updates_center',_anchor='catalog') }}">Каталог GitHub</a>
+<a class="button secondary" href="{{ url_for('modules_page',_anchor='module-upload') }}">Загрузить архив</a></div>
+{% if error %}<p role="alert">{{ error }}</p>{% else %}
+<div class="overview-grid">
+{% for item in installed %}
+<section class="panel"><div class="section-heading"><h2>{{ item.module }}</h2>
+<span class="badge {{ 'badge-ok' if item.enabled and not item.updating }}">{{ 'Обновляется' if item.updating else 'Включён' if item.enabled else 'Выключен' }}</span></div>
+<p>Версия {{ item.version }}</p><a class="button secondary" href="{{ url_for('modules_page', module=item.module) }}">Управление · {{ item.module }}</a></section>
+{% else %}<p>Модули не установлены. Выберите модуль в каталоге или загрузите подписанный архив.</p>{% endfor %}
+</div>{% endif %}
+{% endblock %}

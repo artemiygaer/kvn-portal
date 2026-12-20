@@ -50,11 +50,31 @@ class PortalUITests(TestCase):
             css.close()
         self.packages.status.assert_called_once_with()
 
+    def test_update_center_catalog_never_installs_on_lookup(self):
+        route = "/maintenance/updates"
+        self.assertEqual(self.admin.post(route, base_url=ORIGIN, headers={"Origin": ORIGIN}).status_code, 403)
+        self.app.extensions["downloads"].catalog = [{"module": "xray", "version": "1.0.0", "tag": "v5.0.6"}]
+        page = self.admin.get(route, base_url=ORIGIN)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"v5.0.6", page.data)
+        self.packages.github.assert_not_called()
+
     def test_failed_inventory_is_not_reported_as_empty(self):
         self.packages.status.side_effect = AgentUnavailable("fixture")
         page = self.admin.get("/", base_url=ORIGIN).data
         self.assertIn("Служба пакетов недоступна".encode(), page)
         self.assertNotIn("Модули не установлены".encode(), page)
+
+    def test_dashboard_live_refresh_does_not_reload_inventory(self):
+        self.backend.observe_ssh.return_value = {"ssh": []}
+        for _ in range(2):
+            page = self.admin.get("/?live=1", base_url=ORIGIN)
+            self.assertIn(b"data-live-panel", page.data)
+            self.assertNotIn(b"<script", page.data)
+        self.backend.status.assert_called_once()
+        self.backend.observe_ssh.assert_called_once()
+        self.packages.status.assert_not_called()
+        self.assertEqual(self.app.test_client().get("/?live=1", base_url=ORIGIN).status_code, 303)
 
     def test_navigation_is_authenticated_and_disabled_module_is_neutral(self):
         guest = self.app.test_client()

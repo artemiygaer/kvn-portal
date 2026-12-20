@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Имя и домены{% endblock %}
+{% macro confirm() %}
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ revision }}">
+<label>Пароль администратора <input name="admin_password" type="password" autocomplete="current-password" required></label>
+{% endmacro %}
+{% block body %}
+<p class="eyebrow">Доступ</p><h1>Имя и домены</h1>
+{% for msg in get_flashed_messages() %}<p role="status" class="alert">{{ msg }}</p>{% endfor %}
+<section class="panel"><h2>Название панели</h2>
+<p>Для заголовка и вкладки браузера. Имя Debian и общедоступная страница не изменятся.</p>
+<form method="post"><label>Название <input name="value" maxlength="60" value="{{ g.portal_title }}" placeholder="Панель управления"></label>
+{{ confirm() }}<button name="action" value="title">Сохранить название</button></form></section>
+<section class="panel"><h2>Адреса панели и сайта</h2>
+<p>Постоянный IP-вход: <code>{{ ip or '—' }}{{ request.script_root }}/</code>. Порт и путь не меняются.</p>
+<ol><li>Направьте DNS нового имени на сервер и добавьте его ниже.</li>
+<li>Выпустите <a href="{{ url_for('tls_settings') }}">сертификат HTTPS</a> и войдите по новому адресу.</li>
+<li>Назначьте новое имя основным. Обновите ссылки и только потом удалите старое имя.</li></ol>
+{% for host in domains %}
+<div class="list-row"><div><strong>{{ host.rsplit(':',1)[0] }}</strong> {% if loop.first %}<span class="badge">Основное</span>{% endif %}<br>
+<a href="https://{{ host }}{{ request.script_root }}/" target="_blank" rel="noopener noreferrer">Открыть панель ↗</a></div>
+<details><summary>Изменить</summary><form method="post">
+<input type="hidden" name="value" value="{{ host.rsplit(':',1)[0] }}">{{ confirm() }}
+{% if not loop.first %}<button name="action" value="primary">Сделать основным</button>{% endif %}
+{% if host != request.host.lower() %}
+<label><input name="confirm" type="checkbox" value="yes"> Прекратить обслуживание этого имени и продление сертификата</label>
+<button name="action" value="remove" class="secondary">Удалить домен</button>
+{% else %}<p>Чтобы удалить этот домен, войдите через другой адрес.</p>{% endif %}
+</form></details></div>{% endfor %}
+<form method="post"><label>Новый домен <input name="value" placeholder="new-name.example.com" maxlength="253" required></label>
+{{ confirm() }}<button name="action" value="add">Добавить домен</button></form></section>
+{% endblock %}

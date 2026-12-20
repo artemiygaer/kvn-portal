@@ -5,6 +5,12 @@ After=kvn-v5-console-agent.socket
 
 [Socket]
 ListenStream=/run/kvn-v5-console-web.sock
+ExecStartPost=/usr/bin/install -d -m 0755 /run/portal-channel-web
+ExecStartPost=/usr/bin/ln -f /run/kvn-v5-console-web.sock /run/portal-channel-web/kvn-v5-console-web.sock
+ExecStopPost=/usr/bin/rm -f /run/portal-channel-web/kvn-v5-console-web.sock
+ExecStartPost=/usr/bin/install -d -m 0755 /run/portal-channel-gateway
+ExecStartPost=/usr/bin/ln -f /run/kvn-v5-console-web.sock /run/portal-channel-gateway/kvn-v5-console-web.sock
+ExecStopPost=/usr/bin/rm -f /run/portal-channel-gateway/kvn-v5-console-web.sock
 SocketUser=root
 SocketGroup=kvn-v5-web
 SocketMode=0660

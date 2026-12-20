@@ -1,4 +1,4 @@
-"""Первый вход и компактная сводка без Docker, VPN и фоновой истории."""
+"""Первый вход и компактная сводка без фоновой записи истории."""
 
 from base64 import b64encode
 from hashlib import sha256
@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, Request, Response, abort, flash, make_response, redirect, render_template, request, session, url_for
+from flask import Flask, Request, Response, abort, flash, g, make_response, redirect, render_template, request, session, url_for
 
 from v5.core.contracts import CORE_API_VERSION, MODULE_IDS
 from v5.core.credentials import verify_admin_password
@@ -40,6 +40,7 @@ from .migration_routes import register_migration
 from .log_routes import register_logs
 from .observability_routes import register_observability
 from .security import LoginBudget
+from .jobs import Downloads
 from .ssh_accounts_routes import register_ssh_accounts
 from .user_routes import register_users
 
@@ -167,7 +168,7 @@ class PortalRequest(Request):
     def max_content_length(self):
         if self.path == "/network/relay/data/geo":
             return MAX_RELAY_DATA + 128 * 1024
-        if self.path == "/network/relay":
+        if self.path in ("/network/relay", "/network/relay/preview"):
             return 12 * 1024
         if self.path == "/settings/tls/import":
             return MAX_CHAIN_BYTES + MAX_KEY_BYTES + 32 * 1024
@@ -185,8 +186,10 @@ class PortalRequest(Request):
 
 
 class StatusCache:
-    def __init__(self, client, clock=time.monotonic):
+    def __init__(self, client, clock=time.monotonic, *, ttl=3, read=None):
         self.client = client
+        self.read = read
+        self.ttl = ttl
         self.clock = clock
         self.lock = threading.Lock()
         self.until = float("-inf")
@@ -196,15 +199,16 @@ class StatusCache:
         with self.lock:
             if self.clock() >= self.until:
                 try:
-                    self.status = self.client.status()
+                    self.status = self.read() if self.read else self.client.status()
                 except AgentUnavailable:
                     self.status = None
-                self.until = self.clock() + 3
+                self.until = self.clock() + self.ttl
             return self.status
 
 
 def create_app(config=None, *, client=None, login_budget=None, package_client=None, lifecycle_client=None,
                users_client=None, migration_client=None, console_client=None, core_update_client=None):
+    path = None
     if config is None:
         path = Path(os.environ.get("KVN_V5_WEB_CONFIG", "/etc/kvn-v5/web/config.json"))
         config = json.loads(path.read_text(encoding="utf-8"))
@@ -225,7 +229,7 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
         PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
         MAX_CONTENT_LENGTH=4096,
     )
-    hosts = frozenset(config["allowed_hosts"])
+    hosts = tuple(config["allowed_hosts"])
     budget = login_budget if login_budget is not None else LoginBudget()
     backend = client if client is not None else HostClient(Path(config["agent_socket"]))
     packages = package_client if package_client is not None else PackageClient(PACKAGE_SOCKET, timeout=345)
@@ -237,11 +241,19 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
     status_packages = packages.status if package_client is not None else getattr(backend, "package_status", packages.status)
     package_slot = threading.Lock()
     cache = StatusCache(backend)
+    ssh_cache = StatusCache(backend, ttl=8, read=lambda: backend.observe_ssh())
+    inventory_cache = StatusCache(packages, ttl=15, read=lambda: package_snapshot())
+    system_cache = StatusCache(core_updates, ttl=30, read=lambda: system_snapshot(core_updates))
+    downloads = app.extensions["downloads"] = Downloads()
     console = console_client if console_client is not None else ConsoleClient()
 
     @app.before_request
     def check_host_and_origin():
-        if request.host.lower() not in hosts:
+        # Реестр меняется атомарно. Учитываем изменения без перезапуска web и сброса сессий.
+        current = json.loads(path.read_text(encoding="utf-8")) if path else config
+        g.hosts = current.get("allowed_hosts", hosts)
+        g.portal_title = current.get("portal_title", "")
+        if request.host.lower() not in g.hosts:
             abort(400)
         if request.method == "POST" and request.headers.get("Origin") != "https://" + request.host.lower():
             abort(403)
@@ -259,6 +271,8 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
         csp = PORTAL_CSP
         if response.mimetype == "text/html" and session.get("admin") is True:
             csp += f"; script-src '{NAV_INTEGRITY}'"
+            if request.endpoint == "dashboard":
+                csp += "; connect-src 'self'"
         response.headers.setdefault("Content-Security-Policy", csp)
         return response
 
@@ -309,10 +323,10 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
     def dashboard():
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
-        installed, status_error = package_snapshot()
+        partial = request.args.get("live") == "1"
         ssh_rows, ssh_partial = None, False
         try:
-            snapshot = backend.observe_ssh()
+            snapshot = ssh_cache.get()
             if isinstance(snapshot, dict) and isinstance(snapshot.get("ssh"), list):
                 ssh_rows = [{**row, "connected_at": datetime.fromtimestamp(row["started_at"], timezone.utc)
                              .strftime("%d.%m.%Y %H:%M:%S UTC")}
@@ -320,9 +334,16 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
                 ssh_partial = snapshot.get("ssh_partial", False)
         except (AgentUnavailable, AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
             pass
-        return render_template("dashboard.html", status=cache.get(), csrf=csrf_token(),
+        live = dict(status=cache.get(), ssh_rows=ssh_rows, ssh_partial=ssh_partial)
+        if partial:
+            return render_template("_dashboard_live.html", **live)
+        installed, status_error = inventory_cache.get()
+        return render_template("dashboard.html", **live, csrf=csrf_token(),
                                modules_total=len(MODULE_IDS), installed=installed, package_error=status_error,
-                               ssh_rows=ssh_rows, ssh_partial=ssh_partial, system=system_snapshot(core_updates))
+                               system=system_cache.get())
+
+    from .name_routes import register_names
+    register_names(app, core_updates, downloads, csrf_token, require_csrf, verify_ssh_admin)
 
     @app.route("/settings/tls", methods=["GET", "POST"])
     def tls_settings():
@@ -475,6 +496,14 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
 
     def package_page(prepared=None, diagnostics=None, network_plan=None, busy=False):
         installed, status_error = ([], None) if busy else package_snapshot()
+        focus = request.args.get("module")
+        if focus is not None:
+            if focus not in MODULE_IDS:
+                abort(404)
+            installed = [item for item in installed if item["module"] == focus]
+        if request.args.get("view") == "list" and not focus and request.method == "GET":
+            return render_template("module_list.html", installed=installed, error=status_error,
+                                   csrf=csrf_token())
         xray_profiles, xray_error = [], None
         mtproto_profiles, mtproto_errors = {}, set()
         tunnel_profiles, tunnel_errors = {}, set()
@@ -545,10 +574,39 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
         response.headers["Content-Security-Policy"] = PORTAL_CSP + "; script-src 'self'"
         return response
 
+    @app.route("/maintenance/updates", methods=["GET", "POST"])
+    def updates_center():
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        if request.method == "POST":
+            require_csrf()
+            if not downloads.start("catalog", core_updates.catalog):
+                flash("Проверка уже выполняется или каталог обновлён менее минуты назад.")
+            return redirect(url_for("updates_center"), code=303)
+        job = downloads.snapshot()
+        installed, error = package_snapshot()
+        from .log_routes import OPERATION_LABELS
+        try:
+            recent = [row for row in backend.journal_recent("operations")["entries"]
+                      if row["method"].startswith(("package.", "maintenance.", "core.", "lifecycle.upgrade"))][:12]
+        except (AgentUnavailable, AttributeError, KeyError, TypeError):
+            recent = None
+        return render_template("updates.html", job=job, installed={i["module"]: i["version"] for i in installed},
+                               error=error, catalog=downloads.catalog, csrf=csrf_token(), recent=recent,
+                               operations=OPERATION_LABELS, system=system_snapshot(core_updates))
+
     @app.get("/modules")
     def modules_page():
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
+        if request.args.get("download") == "1":
+            job = downloads.snapshot()
+            if job and job["name"] == "module":
+                if job["phase"] == "running":
+                    return render_template("pending.html", target=url_for("modules_page", download=1))
+                if job["phase"] == "done":
+                    return package_page(prepared=job["prepared"])
+            flash("Не удалось получить подтверждённый пакет. Проверьте сеть и каталог.", "error")
         return package_page()
 
     @app.get("/maintenance")
@@ -581,6 +639,12 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
                         abort(413)
                     return package_page(packages.upload(uploaded.stream, size))
             elif action == "github":
+                if request.form.get("background") == "yes":
+                    if not downloads.start("module", packages.github, request.form.get("module", ""),
+                                           request.form.get("version", ""), request.form.get("tag") or None):
+                        flash("Дождитесь текущей загрузки.")
+                        return redirect(url_for("updates_center"), code=303)
+                    return redirect(url_for("modules_page", download=1), code=303)
                 return package_page(packages.github(request.form.get("module", ""), request.form.get("version", ""),
                                                     request.form.get("tag") or None))
             elif action == "install":

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<section data-job-poll class="panel">
+{% if names %}<h1>Изменение настроек панели</h1><p role="status">Ожидаем подтверждения сервера.</p>
+{% else %}<h1>Загрузка с GitHub</h1>
+<p role="status">Получаем архив и проверяем подпись. Установка не запустится автоматически.</p>
+{% endif %}
+<progress aria-label="Загрузка"></progress> <a href="{{ target }}">Проверить состояние</a></section>
+{% endblock %}

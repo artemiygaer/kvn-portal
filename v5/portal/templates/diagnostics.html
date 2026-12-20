@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Диагностика сервера{% endblock %}
+{% block body %}
+<div class="page-heading"><div><p class="eyebrow">Сервер</p><h1>Диагностика</h1></div><a class="button secondary" href="{{ url_for('diagnostics') }}">Проверить снова</a></div>
+{% if not data %}<p role="alert" class="alert">Служба диагностики не отвечает. Проверьте её через SSH.</p>
+{% else %}
+<p>{{ 'Web и nginx в Docker' if data.docker else 'Системные пакеты Debian' }} · свободно {{ '%.1f'|format(data.free / 1073741824) }} ГиБ</p>
+{% if data.mask not in ('masked','not-found','unknown') %}<p class="alert">Системный nginx не заблокирован. Перед обновлением проверьте, обслуживает ли он сторонние сайты. Панель не останавливает его автоматически.</p>{% endif %}
+<div class="overview-grid">
+<section class="panel"><h2>Службы</h2>
+{% for name,state in data.services.items() %}{% set native = name == 'nginx.service' %}
+<div class="list-row"><span>{{ name }}</span>
+<span class="badge {{ 'badge-ok' if (native and data.mask == 'masked') or (not native and state == 'active') else 'alert' if state == 'failed' or (native and state == 'active') else '' }}">{{ 'Заблокирована' if native and data.mask == 'masked' and state != 'active' else {'inactive':'Остановлена','active':'Работает','failed':'Ошибка','activating':'Запускается','unknown':'Нет данных'}.get(state,state) }}</span></div>
+{% endfor %}
+</section>
+<section class="panel"><h2>Порты портала</h2>
+{% for item in data.ports %}<div class="list-row"><strong>TCP/{{ item.port }}</strong><span>{{ item.owner }}</span></div>{% else %}<p>Слушатели не обнаружены.</p>{% endfor %}
+<p>Указаны локальные слушатели, включая аварийный вход. Доступ извне зависит от сетевого экрана.</p>
+<a href="{{ url_for('logs', source='gateway') }}">События HTTPS-шлюза</a>
+</section>
+</div>
+{% endif %}
+<section class="panel"><h2>Проверка через SSH</h2>
+<p>Команда проверит конфигурацию nginx, HTTPS-вход и ответ агента. Запускайте от root на самом сервере.</p>
+<pre><code>cd /usr/local/lib/kvn-v5
+python3 -m v5.core.maintenance diagnose</code></pre>
+<details><summary>Как восстановить доступ</summary><p>Если службы остановлены, запустите восстановление. Не отключайте сторонний веб-сервер, пока не выясните, какие сайты он обслуживает.</p>
+<pre><code>python3 -m v5.core.maintenance gateway-repair</code></pre>
+<p>При нестандартном каталоге укажите <code>--install-dir /root/ИМЯ</code> перед командой.</p></details>
+</section>
+{% endblock %}

@@ -39,6 +39,13 @@ def register_core_update(app, client, csrf_token, require_csrf, csp):
     def core_update_page():
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
+        if request.args.get("download") == "1":
+            job = app.extensions["downloads"].snapshot()
+            if job and job["name"] == "core" and job["phase"] == "running":
+                return render_template("pending.html", target=url_for("core_update_page", download=1))
+            if not job or job["name"] != "core" or job["phase"] != "done":
+                flash("Не удалось подтвердить загрузку. Проверьте подготовленные пакеты ниже.", "error")
+            return redirect(url_for("core_update_page"), code=303)
         try:
             status = client.status()
             if not isinstance(status.get("records"), list):
@@ -81,6 +88,11 @@ def register_core_update(app, client, csrf_token, require_csrf, csp):
                     tag = request.form.get("tag", "")
                     if not tag:
                         abort(400)
+                    if request.form.get("background") == "yes":
+                        if not app.extensions["downloads"].start("core", client.github, tag):
+                            flash("Дождитесь текущей загрузки.")
+                            return redirect(url_for("core_update_page"), code=303)
+                        return redirect(url_for("core_update_page", download=1), code=303)
                     client.github(tag)
                     flash("Пакет с GitHub проверен и готов к отдельному запуску.")
                 else:

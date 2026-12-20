@@ -3,6 +3,9 @@ Description=Портал: Сокет обновлений Debian
 
 [Socket]
 ListenStream=/run/kvn-v5-package.sock
+ExecStartPost=/usr/bin/install -d -m 0755 /run/portal-channel-web
+ExecStartPost=/usr/bin/ln -f /run/kvn-v5-package.sock /run/portal-channel-web/kvn-v5-package.sock
+ExecStopPost=/usr/bin/rm -f /run/portal-channel-web/kvn-v5-package.sock
 Accept=yes
 SocketUser=root
 SocketGroup=kvn-v5-web

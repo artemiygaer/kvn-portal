@@ -5,6 +5,8 @@ from flask import abort, flash, redirect, render_template, request, session, url
 from .rpc import AgentRejected, AgentUnavailable
 
 MESSAGES = {
+    "gateway_conflict": "Обнаружена другая служба nginx. Проверьте владельцев портов в диагностике. Обновление не запускалось.",
+    "gateway_unavailable": "Проверка HTTPS или агента не прошла. Проверьте службы через SSH, прежде чем повторять установку.",
     "system_busy": "Уже выполняется системная операция.",
     "system_plan_changed": "План изменился или устарел. Проверьте обновления заново.",
     "system_reboot_not_required": "Необходимость перезагрузки не подтверждена.",
@@ -22,6 +24,16 @@ def snapshot(client):
 
 
 def register_system_updates(app, client, csrf_token, require_csrf, verify_admin):
+    @app.get("/maintenance/diagnostics")
+    def diagnostics():
+        if session.get("admin") is not True:
+            return redirect(url_for("login"), code=303)
+        try:
+            data = client.diagnose()
+        except AgentUnavailable:
+            data = None
+        return render_template("diagnostics.html", data=data)
+
     @app.get("/maintenance/system")
     def system_update_page():
         if session.get("admin") is not True:

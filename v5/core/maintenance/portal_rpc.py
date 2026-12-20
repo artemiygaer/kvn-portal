@@ -39,12 +39,16 @@ _METHODS.update({f"ssh.{action}": fields for action, fields in SSH_SCHEMAS.items
 _METHODS.update({"core.system_status": frozenset(), "core.system_check": frozenset(),
                  "core.system_install": frozenset({"plan", "confirm"}), "core.system_reboot": frozenset({"confirm"})})
 _METHODS["core.shell_control"] = frozenset({"action", "confirm"})
+_METHODS["core.diagnose"] = frozenset()
+_METHODS["core.names"] = frozenset(("action", "value", "revision", "origin"))
+_METHODS["core.module_catalog"] = frozenset()
 _METHODS.update({"core.relay_status": frozenset(),
                  "core.relay_choices": frozenset(),
                  "core.relay_dns": frozenset({"form"}),
                  "core.relay_geo": frozenset({"kind", "version", "digest", "size", "source"}),
                  "core.relay_sources": frozenset({"interfaces", "xray", "ssh", "revision"}),
                  "core.relay_preview": frozenset({"address", "name", "revision"}),
+                 "core.relay_draft": frozenset({"address", "name", "revision", "rules", "priority"}),
                  "core.relay_save": frozenset({"rules", "priority", "enabled", "revision"})})
 
 
@@ -273,8 +277,20 @@ class PortalUpdateApplication:
         method, params = request["method"], request["params"]
         if method not in ("core.upload", "core.relay_geo") and stream.read(1):
             raise UpdateStoreError("invalid_request")
+        if method == "core.module_catalog":
+            return {"items": self.github.modules()}
+        if method == "core.names":
+            from .names import run_job
+            try:
+                return run_job(params)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                raise UpdateStoreError("invalid_request") from exc
+        if method == "core.diagnose":
+            from .gateway_guard import report
+            return report(local=False)
         if method == "core.system_status":
-            return {**system_updates.status(), "portal_release": release_poll.snapshot(installed_version(self.store.live))}
+            version = installed_version(self.store.live)
+            return {**system_updates.status(), "version": version, "portal_release": release_poll.snapshot(version)}
         if method == "core.relay_status":
             return RelayStore().status()
         if method in ("core.relay_geo", "core.relay_dns"):
@@ -297,7 +313,7 @@ class PortalUpdateApplication:
             state = current["settings"]
             return _relay_configure({"rules": state["rules"], "priority": state["priority"], "revision": params["revision"],
                                      "enabled": state["enabled"]}, sources)
-        if method == "core.relay_preview":
+        if method in ("core.relay_preview", "core.relay_draft"):
             try:
                 return RelayStore().preview(**params)
             except (OSError, ValueError) as exc:

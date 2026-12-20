@@ -98,3 +98,8 @@ def _reload():
 
 if __name__ == "__main__":
     reconcile()
+    from .gateway_guard import migrate
+    warning = migrate()
+    if warning:
+        import sys
+        sys.stderr.write(warning + "\n")

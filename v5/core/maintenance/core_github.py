@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import re
 import time
 import unicodedata
 
@@ -101,6 +102,34 @@ class GitHubCore:
             if len(values) < PAGE_SIZE:
                 break
         return sorted(rows.values(), key=lambda row: stable_version(row["tag"][1:]), reverse=True)[:MAX_ROWS]
+
+    def modules(self):
+        """Релизы ядра могут не включать пакетов: ищем версии в стабильных выпусках."""
+        from v5.core.contracts import MODULE_IDS
+        from v5.core.packages.manifest import VERSION, MAX_PACKAGE, version_key
+        deadline = time.monotonic() + 27
+        found = {}
+        for page in range(1, MAX_PAGES + 1):
+            batch = self._fetch(f"?per_page={PAGE_SIZE}&page={page}", deadline)
+            if not isinstance(batch, list) or len(batch) > PAGE_SIZE:
+                raise UpdateStoreError("core_github_metadata")
+            for entry in batch:
+                if (not isinstance(entry, dict) or entry.get("draft") is not False
+                        or entry.get("prerelease") is not False or not _release_tag(entry.get("tag_name"))
+                        or not isinstance(entry.get("assets"), list)):
+                    continue
+                for asset in entry["assets"]:
+                    if not isinstance(asset, dict) or asset.get("state") != "uploaded":
+                        continue
+                    match = re.fullmatch(r"kvn-module-([a-z0-9]+)-([0-9.]+)\.tar\.gz", str(asset.get("name")))
+                    if (not match or match[1] not in MODULE_IDS or not VERSION.fullmatch(match[2])
+                            or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE):
+                        continue
+                    found.setdefault((match[1], match[2]), entry["tag_name"])
+            if len(batch) < PAGE_SIZE:
+                break
+        return [{"module": m, "version": v, "tag": found[m, v]}
+                for m, v in sorted(found, key=lambda x: version_key(x[1]), reverse=True)[:48]]
 
     def latest(self):
         """Прочитать только метаданные; пакет всё равно проверяется при явной загрузке."""

@@ -58,7 +58,10 @@ class SystemUpdatesTests(TestCase):
                 self.assertFalse(any("-y" in command for command in commands))
                 updates.perform("check", path=state, apt=apt, clock=lambda: 30)
                 second = updates.read_state(state)
-                updates.perform("install", second["plan"], path=state, apt=apt, clock=lambda: 40)
+                guard = Mock()
+                updates.perform("install", second["plan"], path=state, apt=apt, clock=lambda: 40, gateway=guard)
+                self.assertEqual([c.kwargs for c in guard.call_args_list],
+                                 [{"before": True, "nginx": False}, {"before": False, "nginx": False}])
                 final = updates.status(state, clock=lambda: 41)
                 self.assertEqual(final["phase"], "done")
                 self.assertTrue(final["needs_reboot"])

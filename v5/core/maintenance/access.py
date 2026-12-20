@@ -63,6 +63,13 @@ def change(config: Path, gid: int, login: str, password: str, *, activate) -> No
     body = json.dumps({"login": login, "password_hash": hash_admin_password(password),
                        "session_key": secrets.token_hex(32), "allowed_hosts": admin_hosts(identities, load_access()),
                        "agent_socket": AGENT_SOCKET}).encode("ascii")
+    if previous:
+        try:
+            title = json.loads(previous).get("portal_title")
+            if isinstance(title, str):
+                body = json.dumps({**json.loads(body), "portal_title": title}).encode("ascii")
+        except (ValueError, AttributeError):
+            pass
     _replace(path, body, gid)
     try:
         _sync_dir(path.parent)
@@ -80,7 +87,10 @@ def change(config: Path, gid: int, login: str, password: str, *, activate) -> No
         raise
 
 
-def wait_login(config: Path, *, timeout=90) -> None:
+def wait_login(config: Path, *, timeout=None) -> None:
+    if timeout is None:
+        # На слабом VPS холодный старт Docker может занять больше 90 секунд.
+        timeout = 200 if (config / "container-mode").is_file() else 90
     context = ssl.create_default_context(cadata=read_owned(
         config / "gateway/bootstrap.crt", (0o600, 0o644)).decode("ascii"))
     deadline = time.monotonic() + timeout

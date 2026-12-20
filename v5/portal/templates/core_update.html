@@ -37,6 +37,7 @@
     </form>
     {% if releases %}
       <form method="post" action="{{ url_for('core_update_action', action='github') }}" data-core-github>
+        <input type="hidden" name="background" value="yes">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>Выпуск
           <select name="tag" required>
@@ -77,6 +78,7 @@
       <button type="submit">Запустить обновление</button>
     </form>
     {% elif item.status in ('queued', 'running') %}
+    {% if item.job_active is not sameas false %}<span data-job-poll></span>{% endif %}
     <p role="status">Операция в очереди либо выполняется. Если связь прервалась, подождите и обновите эту страницу.</p>
     {% if item.job_active is sameas false %}
     <p class="alert" role="status">Служба сейчас не активна; результат требует проверки.</p>

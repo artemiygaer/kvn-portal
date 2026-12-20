@@ -152,11 +152,21 @@ class PackageClient(HostClient):
 
 
 class CoreUpdateClient(HostClient):
+    def names(self, params):
+        return self._request("core.names", params, timeout=220)
+
+    def catalog(self):
+        return self._request("core.module_catalog", {}, timeout=48)
+
+    def diagnose(self):
+        return self._request("core.diagnose", {}, timeout=12)
+
     def relay_status(self) -> dict:
         return self._request("core.relay_status", {}, timeout=8)
 
     def relay_preview(self, **params) -> dict:
-        return self._request("core.relay_preview", params, timeout=8)
+        action = "core.relay_draft" if "rules" in params else "core.relay_preview"
+        return self._request(action, params, timeout=8)
 
     def relay_save(self, **params) -> dict:
         return self._request("core.relay_save", params, timeout=65)

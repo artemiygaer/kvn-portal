@@ -3,16 +3,23 @@
 {% block body %}
 <div class="page-heading"><div><p class="eyebrow">Сеть</p><h1>Туннели и правила</h1>
 <p>Правила действуют сверху вниз и только для выбранных клиентов. Для прямого доступа и блокировки второй сервер не нужен.</p></div></div>
+{% set tab = request.args.get('tab') %}
+<div class="actions">
+<a class="button {{ 'secondary' if tab != 'tunnels' }}" href="{{ url_for('relay_page',tab='tunnels') }}">Туннели и сеансы</a>
+<a class="button {{ 'secondary' if tab != 'rules' }}" href="{{ url_for('relay_page',tab='rules') }}">Правила маршрутизации</a>
+</div>
+{% if tab != 'rules' %}
 <p><a class="button" href="{{ url_for('relay_pair_page') }}">Настроить новый туннель</a></p>
 <p><a href="{{ url_for('relay_pair_page', step='withdraw') }}">Отключить общий SSH-вход туннеля на B</a></p>
+{% endif %}
 {% for category, message in get_flashed_messages(with_categories=true) %}<p role="status" class="{{ 'alert' if category == 'error' else 'badge' }}">{{ message }}</p>{% endfor %}
-{% include 'relay_telemetry.html' %}
+{% if tab != 'rules' %}{% include 'relay_telemetry.html' %}{% endif %}
 {% if not relay or not relay.settings %}<p class="alert" role="alert">Служба управления недоступна.</p>
 {% else %}
 {% set observation = relay.observed %}
 {% set local = relay.settings.get('local', not relay.enrolled) %}
 <section class="panel">
-  <div class="section-heading"><h2>Выходы</h2><a class="button secondary" href="{{ url_for('relay_page') }}">Обновить состояние</a></div>
+  <div class="section-heading"><h2>Выходы</h2><a class="button secondary" href="{{ url_for('relay_page',tab=tab) }}">Обновить состояние</a></div>
   {% if observation.error %}<p class="alert" role="alert">Служба не смогла применить настройки. Проверьте её журнал.</p>
   {% elif local and observation.armed and observation.revision == relay.revision %}<p class="badge badge-ok" role="status">Локальные правила применены</p>
   {% elif local and not relay.settings.enabled %}<p role="status">Локальные правила пока не включены.</p>
@@ -26,6 +33,7 @@
   <p>GeoIP: {{ relay.geo.get('geoip', 'не задан') }} · GeoSite: {{ relay.geo.get('geosite', 'не задан') }} · управляемый DNS: {{ 'настроен' if relay.dns else 'не задан' }}.</p>
   <p><a class="button secondary" href="{{ url_for('relay_data_page') }}">Геобазы и закрытый DNS</a></p>
 </section>
+{% if tab != 'tunnels' %}
 <section class="panel"><h2>Политика клиентов</h2>
   <p><a class="button secondary" href="{{ url_for('relay_sources_page') }}">Клиентские входы и SSH-пользователи</a></p>
   <form method="post" action="{{ url_for('relay_save') }}">
@@ -48,9 +56,12 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ relay.revision }}">
     <label>Домен <input name="domain" maxlength="254" placeholder="пример.рф"></label>
     <label>IP-адрес <input name="address" maxlength="45" placeholder="192.0.2.10"></label>
-    <button class="secondary">Показать совпадение</button>
+    <button class="secondary">Проверить сохранённые</button>
+    <button type="button" data-preview-draft hidden>Проверить черновик</button>
+    <output role="status" data-preview-output></output>
   </form>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}

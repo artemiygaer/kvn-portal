@@ -3,6 +3,9 @@ Description=Портал: Сокет управления модулями
 
 [Socket]
 ListenStream=/run/kvn-v5-lifecycle.sock
+ExecStartPost=/usr/bin/install -d -m 0755 /run/portal-channel-web
+ExecStartPost=/usr/bin/ln -f /run/kvn-v5-lifecycle.sock /run/portal-channel-web/kvn-v5-lifecycle.sock
+ExecStopPost=/usr/bin/rm -f /run/portal-channel-web/kvn-v5-lifecycle.sock
 Accept=yes
 SocketUser=root
 SocketGroup=kvn-v5-web

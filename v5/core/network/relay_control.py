@@ -216,7 +216,7 @@ class RelayStore:
             data = read_private(self.config.parent / (kind + ".dat"), MAX_DATA)
         return parser(data, tags, digest)
 
-    def preview(self, *, address, name, revision):
+    def preview(self, *, address, name, revision, rules=None, priority=None):
         if (type(address) is not str or len(address) > 45 or "%" in address
                 or type(name) is not str or len(name) > 254 or not (address or name)):
             raise ValueError("Укажите IP или доменное имя")
@@ -224,6 +224,8 @@ class RelayStore:
         state, policy = self.desired(enrolled)
         if self.revision(state) != revision:
             raise ValueError("Правила изменились; обновите страницу")
+        if rules is not None:
+            _, policy = settings(rules, priority, False, enrolled, local=state.get("local", False))
         ips = self.data(enrolled, policy, "geoip", load_ips) if address else {}
         sites = self.data(enrolled, policy, "geosite", load_sites) if name else {}
         observed = self.status()["observed"]

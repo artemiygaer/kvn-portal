@@ -88,4 +88,30 @@
     else rebuild();
   });
   if (rebuild()) raw.open = false;
+  const preview = document.querySelector("[data-preview-draft]");
+  const output = document.querySelector("[data-preview-output]");
+  if (!preview) return;
+  preview.hidden = false;
+  let generation = 0;
+  function invalidate() {
+    generation++;
+    output.textContent = "";
+  }
+  editor.closest("form").addEventListener("input", invalidate);
+  cards.addEventListener("click", invalidate);
+  preview.form.addEventListener("input", invalidate);
+  preview.addEventListener("click", async () => {
+    const form = preview.form, data = new FormData(form), current = ++generation;
+    data.set("rules", source.value);
+    data.set("priority", editor.closest("form").elements.priority?.value || "");
+    preview.disabled = true;
+    output.textContent = "Проверка без сохранения…";
+    try {
+      const response = await fetch(form.action, {method: "POST", body: data, redirect: "error"});
+      const answer = await response.json();
+      if (current === generation) output.textContent = answer.message;
+    } catch {
+      if (current === generation) output.textContent = "Нет ответа. Проверьте соединение и длину правил.";
+    } finally { preview.disabled = false; }
+  });
 })();

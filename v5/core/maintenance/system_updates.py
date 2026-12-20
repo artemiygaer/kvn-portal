@@ -110,7 +110,17 @@ def _apt(argv, stage, *, capture=False, timeout=300):
     return result.stdout.decode("ascii", errors="replace") if capture else ""
 
 
-def perform(action, approval="", *, path=STATE, apt=_apt, clock=time.time):
+def gateway_test(*, before, nginx):
+    from . import gateway_guard
+    try:
+        if before and nginx and not gateway_guard.protect():
+            raise UpdateStoreError("gateway_conflict")
+        gateway_guard.check(restart=nginx and not before, recover=not before)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise UpdateStoreError("gateway_unavailable") from exc
+
+
+def perform(action, approval="", *, path=STATE, apt=_apt, clock=time.time, gateway=gateway_test):
     row = read_state(path)
     now = int(clock())
     this_boot = boot_id()
@@ -136,7 +146,10 @@ def perform(action, approval="", *, path=STATE, apt=_apt, clock=time.time):
         apt(apt_cmd + ("update", "--error-on=any"), stage)
         packages = parse_plan(apt(apt_cmd + ("-s", *operation), stage, capture=True))
         digest = plan_digest(packages)
+        nginx = any(name.startswith(("nginx", "libnginx-mod-")) for name, _ in packages)
+        new_kernel = any(name.startswith("linux-image-") for name, _ in packages)
         fresh = {"phase": "ready", "plan": digest, "checked": int(clock()), "updated": int(clock()),
+                 "nginx": nginx, "kernel": new_kernel,
                  "total": len(packages), "packages": packages[:20], "reboot_boot": row.get("reboot_boot")}
         if action == "check":
             publish(path, fresh)
@@ -145,9 +158,11 @@ def perform(action, approval="", *, path=STATE, apt=_apt, clock=time.time):
             publish(path, {**fresh, "phase": "plan_changed"})
             return
         if packages:
+            gateway(before=True, nginx=nginx)
             apt(apt_cmd + ("-y", "-o", "DPkg::Options::=--force-confdef", "-o", "DPkg::Options::=--force-confold",
                            *operation), stage, timeout=3300)
-        new_kernel = any(name.startswith("linux-image-") for name, _ in packages)
+            publish(path, {**fresh, "phase": "installing", "reboot_boot": this_boot if new_kernel else fresh["reboot_boot"]})
+            gateway(before=False, nginx=nginx)
         publish(path, {**fresh, "phase": "done", "total": 0, "packages": [],
                        "reboot_boot": this_boot if new_kernel else fresh["reboot_boot"]})
 

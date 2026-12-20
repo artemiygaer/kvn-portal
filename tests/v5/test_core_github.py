@@ -30,6 +30,15 @@ class Source:
 
 
 class GitHubCoreTests(TestCase):
+    def test_module_catalog_looks_past_core_only_releases(self):
+        source = Source(self.raw)
+        module = dict(source.metadata, assets=[{"name": "kvn-module-xray-1.0.0.tar.gz",
+                                                "state": "uploaded", "size": 32768}])
+        source.metadata = [dict(module, prerelease=True, tag_name="v5.1.1"),
+                           dict(module, tag_name="v5.1.0", assets=[]), module, module]
+        self.assertEqual(GitHubCore(source).modules(), [
+            {"tag": "v5.0.1", "module": "xray", "version": "1.0.0"}])
+
     @classmethod
     def setUpClass(cls):
         cls.temporary = TemporaryDirectory()

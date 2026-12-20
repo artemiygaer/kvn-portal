@@ -149,11 +149,17 @@ def preflight_new(access=PortalAccess()):
     check_ports(tuple(dict.fromkeys((80, 443, 8443, access.port))))
 
 
-def install_dependencies(*, with_acme=False):
+def install_dependencies(*, with_acme=False, docker=None):
     # Не даём Debian-пакету впервые запустить отдельный стандартный nginx.
     packages = []
-    required = ("nginx", "gunicorn", "python3-flask", "openssl", "ca-certificates", "qrencode",
-                "gpg", "gpg-agent") + (
+    if docker is None:
+        docker = (CONFIG / "container-mode").is_file()
+    runtime = ("nginx", "gunicorn", "python3-flask", "qrencode")
+    if docker:
+        runtime = () if Path("/usr/bin/docker").is_file() else ("docker.io",)
+        if runtime and Path("/etc/debian_version").read_text().startswith("13"):
+            runtime += ("docker-cli",)
+    required = runtime + ("openssl", "ca-certificates", "gpg", "gpg-agent") + (
         ("python3-venv",) if with_acme else ())
     for package in required:
         result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}", package],
@@ -167,15 +173,14 @@ def install_dependencies(*, with_acme=False):
         for unit in ("/run/systemd/system/nginx.service", "/etc/systemd/system/nginx.service"):
             if Path(unit).exists() or Path(unit).is_symlink():
                 raise InstallPreflightError("Имеется собственный unit nginx; установка не меняет его")
-        run("systemctl", "mask", "--runtime", "nginx.service")
+        run("systemctl", "mask", "nginx.service")
     try:
         run("apt-get", "update")
         run("apt-get", "install", "-y", "--no-install-recommends", *packages)
+    except Exception:
         if new_nginx:
-            run("systemctl", "disable", "nginx.service")
-    finally:
-        if new_nginx:
-            run("systemctl", "unmask", "--runtime", "nginx.service")
+            run("systemctl", "unmask", "nginx.service")
+        raise
 
 
 def bootstrap_config(identity: InstallIdentity, *, ipv6: bool) -> str:
@@ -186,7 +191,7 @@ def bootstrap_config(identity: InstallIdentity, *, ipv6: bool) -> str:
         raise InstallPreflightError(str(exc)) from exc
 
 
-def provision(target, identity, login, password_digest, *, with_acme=False, access=PortalAccess()):
+def provision(target, identity, login, password_digest, *, with_acme=False, access=PortalAccess(), docker=True):
     ipv6 = ipv6_available()
     bootstrap = bootstrap_config(identity, ipv6=ipv6)
     version_file = SOURCE / "install/core-version"
@@ -204,7 +209,10 @@ def provision(target, identity, login, password_digest, *, with_acme=False, acce
         with pin_path.open("rb") as handle:
             publisher = handle.read(4097)
         parse_publisher(publisher)
-    install_dependencies(with_acme=with_acme)
+    install_dependencies(with_acme=with_acme, docker=docker)
+    if docker:
+        from v5.core.maintenance import containers
+        containers.prepare()
     if with_acme:
         install_runtime()
     for account in ACCOUNTS:
@@ -255,6 +263,8 @@ def provision(target, identity, login, password_digest, *, with_acme=False, acce
     for service in UNIT_FILES:
         unit = (SOURCE / "install/systemd" / service).read_text(encoding="utf-8")
         write_new(SYSTEMD / service, unit.replace("@WEB_UID@", str(web.pw_uid)), 0o644)
+    if docker:
+        containers.initialize()
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", "--now", *SERVICES, *TRIGGERS)
     wait_ready(TLSIdentity(identity.ip, True).authority)
@@ -327,6 +337,7 @@ def issue_initial_certificates(identity: InstallIdentity, *, runtime_ready=False
 def main(argv=None, *, ask=input, password_prompt=getpass.getpass):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", help="Защищённый каталог установки внутри /root")
+    parser.add_argument("--native", action="store_true", help="Установить системный nginx и Gunicorn вместо контейнеров")
     parser.add_argument("--with-acme", action="store_true", help="Также установить Certbot из закреплённых wheels")
     args = parser.parse_args(argv)
     try:
@@ -348,7 +359,8 @@ def main(argv=None, *, ask=input, password_prompt=getpass.getpass):
         access = PortalAccess.parse(ask("HTTPS-порт панели [8443]: ").strip() or "8443",
                                     ask("Путь панели [/]: ").strip() or "/")
         preflight_new(access)
-        print("Будут установлены портал, агент и локальный HTTPS-шлюз; дополнительных модулей не будет.")
+        print("Веб-панель и nginx:", "пакеты Debian" if args.native else "два контейнера Docker (amd64)")
+        print("Агент останется в системе. Дополнительные модули не будут установлены.")
         print("После установки будет выполнена попытка выпуска Let's Encrypt без email; подтверждая установку, вы принимаете условия Let's Encrypt.")
         if args.with_acme:
             print("Certbot и его зависимости будут загружены из PyPI и проверены по SHA-256.")
@@ -364,13 +376,13 @@ def main(argv=None, *, ask=input, password_prompt=getpass.getpass):
             if read_existing(target):
                 raise InstallPreflightError("Пока мастер был открыт, установка уже выполнена")
             preflight_new(access)
-            provision(target, identity, login, password_digest, with_acme=args.with_acme, access=access)
+            provision(target, identity, login, password_digest, with_acme=args.with_acme, access=access, docker=not args.native)
         ready = issue_initial_certificates(identity, runtime_ready=args.with_acme)
         for authority in ready:
             print(f"Портал: https://{authority}:{access.port}{access.prefix}/")
         describe_access()
         return 0
-    except (InstallPreflightError, OSError, ValueError, subprocess.CalledProcessError, EOFError, KeyboardInterrupt) as exc:
+    except (InstallPreflightError, OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError, KeyboardInterrupt) as exc:
         reason = str(exc) if isinstance(exc, (InstallPreflightError, ProvisionError)) else type(exc).__name__
         print(f"Установка остановлена: {reason}", file=sys.stderr)
         return 1

@@ -8,7 +8,7 @@
 {% endfor %}
 {% if system %}
 {% set busy = system.phase in ('checking', 'installing', 'rebooting') %}
-<section class="panel">
+<section class="panel"{% if busy %} data-job-poll{% endif %}>
   <div class="section-heading"><h2>Пакеты и ядро</h2><a class="button secondary" href="{{ url_for('system_update_page') }}">Обновить состояние</a></div>
   {% if system.phase == 'checking' %}<p role="status">Проверка обновлений выполняется.</p>
   {% elif system.phase == 'installing' %}<p role="status">Пакеты устанавливаются. Не закрывайте доступ к серверу по SSH.</p>
@@ -21,6 +21,8 @@
   {% elif not system.total %}<p>Доступных обновлений нет.</p>
   {% endif %}
   {% if system.total %}
+  {% if system.nginx %}<p class="alert">В плане есть nginx. Перед установкой проверим владельца входа. Для системного шлюза потребуется краткий перезапуск, затем проверка HTTPS и агента.</p>{% endif %}
+  {% if system.kernel %}<p class="alert">В плане есть новое ядро. Сервер не перезагрузится без отдельного подтверждения.</p>{% endif %}
   <details open><summary>В списке: {{ system.total }}</summary>
     <ul>{% for name, version in system.packages %}<li><code>{{ name }}</code> — {{ version }}</li>{% endfor %}</ul>
     {% if system.total > system.packages | length %}<p>Показаны первые {{ system.packages | length }} пакетов.</p>{% endif %}
@@ -51,5 +53,5 @@
 </section>
 {% endif %}
 {% else %}<p role="alert" class="alert">Служба обновлений Debian недоступна.</p>{% endif %}
-<p><a href="{{ url_for('core_update_page') }}">Обновление самого портала</a></p>
+<p><a href="{{ url_for('updates_center') }}">Центр обновлений</a> · <a href="{{ url_for('diagnostics') }}">Диагностика</a></p>
 {% endblock %}

@@ -17,6 +17,13 @@ UNIT = "kvn-v5-gateway.service"
 
 
 def check_nginx(config: Path) -> None:
+    if Path("/etc/kvn-v5/container-mode").is_file():
+        if config.parent != Path("/etc/kvn-v5/gateway") or not re.fullmatch(r"nginx\.conf|\.nginx-[a-z0-9_]{8}", config.name):
+            raise ValueError("Неподдерживаемый путь проверки")
+        key = "live" if config.name == "nginx.conf" else config.name[7:]
+        subprocess.run(["/usr/bin/systemctl", "start", f"portal-nginx-test@{key}.service"], check=True, timeout=65,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
     subprocess.run(["/usr/sbin/nginx", "-e", "stderr", "-t", "-c", str(config)], check=True, timeout=15,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

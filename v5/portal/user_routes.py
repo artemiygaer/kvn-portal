@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from io import BytesIO
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
 
@@ -27,6 +28,14 @@ def qr_png(uri: str) -> bytes:
         result = subprocess.run(["/usr/bin/qrencode", "-t", "PNG", "-o", "-", "-s", "5"],
                                 input=uri.encode("ascii"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 timeout=3, check=True)
+    except FileNotFoundError:
+        try:
+            import segno
+            stream = BytesIO()
+            segno.make_qr(uri, error="L").save(stream, kind="png", scale=5)
+            return stream.getvalue()
+        except (ImportError, ValueError):
+            abort(503)
     except (OSError, subprocess.SubprocessError):
         abort(503)
     if not result.stdout.startswith(b"\x89PNG\r\n\x1a\n") or len(result.stdout) > 256 * 1024:

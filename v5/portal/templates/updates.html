@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+{% block title %}Центр обновлений{% endblock %}
+{% block body %}
+<p class="eyebrow">Обслуживание</p><h1>Центр обновлений</h1>
+{% for msg in get_flashed_messages() %}<p role="status" class="alert">{{ msg }}</p>{% endfor %}
+<div class="overview-grid">
+<section class="panel"><h2>Портал{% if system and system.version %} · v{{ system.version }}{% endif %}</h2>
+<p>{% if system and system.portal_release and system.portal_release.status == 'available' %}Новая версия: {{ system.portal_release.tag }}{% else %}Подписанные обновления панели и агента.{% endif %}</p>
+<a class="button" href="{{ url_for('core_update_page') }}">Выбрать выпуск</a></section>
+<section class="panel"><h2>Debian и ядро</h2>
+<p>{% if not system %}Нет данных{% elif system.needs_reboot %}Нужна перезагрузка{% elif system.phase == 'failed' %}Проверьте результат установки{% elif system.stale %}Требуется проверка{% else %}Доступно пакетов: {{ system.total or 0 }}{% endif %}</p>
+<a class="button secondary" href="{{ url_for('system_update_page') }}">Пакеты и перезагрузка</a></section>
+</div>
+<section class="panel" id="catalog"><div class="section-heading"><h2>Каталог модулей</h2>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Проверить GitHub</button></form></div>
+{% if error %}<p class="alert">{{ error }}</p>{% endif %}
+{% if job and job.phase=='running' %}<p role="status" data-job-poll>Идёт загрузка с GitHub…</p>
+{% elif job and job.name=='catalog' and job.phase=='failed' %}<p class="alert">Каталог недоступен. Проверьте подключение или загрузите архив вручную.</p>
+{% elif not catalog %}<p>Проверьте GitHub, чтобы выбрать доступную версию без ручного ввода тега.</p>{% endif %}
+{% for group in catalog | groupby('module') %}
+<div class="list-row"><div><strong>{{ group.grouper }}</strong><br><small>{{ ('Установлена ' ~ installed[group.grouper]) if group.grouper in installed else 'Нет данных' if error else 'Не установлен' }}</small></div>
+{% for row in group.list %}
+<form action="{{ url_for('module_action', action='github') }}" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="module" value="{{ row.module }}">
+<input type="hidden" name="tag" value="{{ row.tag }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="background" value="yes">
+<button class="secondary">Проверить {{ row.version }} · {{ row.tag }}</button></form>
+{% endfor %}</div>{% endfor %}
+<a href="{{ url_for('modules_page', _anchor='module-upload') }}">Загрузить свой архив</a>
+</section>
+<section class="panel"><h2>История обслуживания</h2>
+{% for row in recent or [] %}<div class="list-row"><time>{{ row.time }}</time><span>{{ operations.get(row.method, 'Обслуживание') }} {{ row.module or '' }}</span><strong>{{ 'Выполнено' if row.status == 'ok' else 'Не выполнено' }}</strong></div>
+{% else %}<p>{{ 'Журнал недоступен' if recent is none else 'Среди последних операций за сутки нет обновлений.' }}</p>{% endfor %}
+<a href="{{ url_for('logs') }}">Все события</a></section>
+{% endblock %}

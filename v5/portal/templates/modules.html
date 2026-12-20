@@ -2,6 +2,7 @@
 {% block title %}Модули{% endblock %}
 {% block body %}
 <h1>Модули</h1>
+<a href="{{ url_for('modules_page', view='list') }}">Все установленные модули</a>
 <p>Сначала проверьте подпись и содержимое. Установка отдельным действием не запускает модуль.</p>
 {% for category, message in get_flashed_messages(with_categories=true) %}<p class="{{ 'alert' if category == 'error' else 'badge' }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>{% endfor %}
 {% if busy %}
@@ -62,15 +63,18 @@
   </form>
 </section>
 {% endif %}
+{% if not request.args.get('module') %}
 <section class="panel" id="module-catalog">
   <h2>Из GitHub</h2>
+  <a class="button" href="{{ url_for('updates_center', _anchor='catalog') }}">Выбрать версию из каталога</a>
+  <details><summary>Указать версию и тег вручную</summary>
   <form method="post" action="{{ url_for('module_action', action='github') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Модуль <select name="module">{% for module in modules %}<option>{{ module }}</option>{% endfor %}</select></label>
     <label>Версия модуля <input name="version" placeholder="1.0.0" maxlength="29" required></label>
     <label>Тег релиза, если не последний <input name="tag" placeholder="v5.0.0" maxlength="30"></label>
     <button type="submit">Скачать и проверить</button>
-  </form>
+  </form></details>
 </section>
 <section class="panel" id="module-upload">
   <h2>Загрузка архива</h2>
@@ -80,8 +84,9 @@
     <button type="submit">Загрузить и проверить</button>
   </form>
 </section>
+{% endif %}
 <section class="panel">
-  <h2>Установлены</h2>
+  {% if not request.args.get('module') %}<h2>Установлены</h2>{% endif %}
   {% for item in installed %}
     <article class="module-item">
       <div class="section-heading"><h3>{{ item.module }} <small>{{ item.version }}</small></h3>

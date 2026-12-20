@@ -144,6 +144,28 @@ systemctl restart portal-web.service
   Для конкретного экземпляра можно разрешить имя `portal-core-apply@БИЛЕТ.service`
   через `systemctl show -p Id --value`.
 
+### Диагностика входа с v5.2.0
+
+Оставьте текущее SSH-подключение открытым. Приведённые команды ничего не меняют:
+
+```bash
+cd /usr/local/lib/kvn-v5
+python3 -m v5.core.maintenance diagnose
+ss -ltnp
+systemctl status nginx.service portal-gateway.service portal-web.service portal-agent.service --no-pager
+journalctl -u kvn-v5-gateway -u kvn-v5-web -u kvn-v5-agent -n 80 --no-pager
+```
+
+Для контейнерного режима дополнительно проверьте `docker ps` и `systemctl status docker`.
+Контейнеры запускает systemd, вывод собирает journald. Не запускайте второй nginx.
+Наличие штатного `nginx.service` в состоянии masked или отсутствие пакета
+при активном шлюзе — нормальное состояние. Если служба захватила порт,
+сначала проверьте, не обслуживает ли она сторонние сайты. Команда
+`python3 -m v5.core.maintenance gateway-repair` пробует восстановить службы портала.
+Ключ `--take-over-default` разрешает остановить и замаскировать только
+штатный nginx с проверенной стандартной конфигурацией. Для стороннего сайта
+нужно сначала вручную разделить привязки адресов и портов.
+
 ### Имена для совместимости
 
 С v5.1.0 команды `portal-*` для установленных статических служб, сокетов, путей,

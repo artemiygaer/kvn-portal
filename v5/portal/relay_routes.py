@@ -143,7 +143,7 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
         if not PEER_FILTER.fullmatch(peer) or hours not in WINDOWS:
             abort(400)
         try:
-            telemetry = pairing_client.relay_history(peer, hours)
+            telemetry = None if request.args.get("tab") == "rules" else pairing_client.relay_history(peer, hours)
         except (AgentUnavailable, AttributeError):
             telemetry = None
         if not isinstance(telemetry, dict):
@@ -152,7 +152,7 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             "relay.html", relay=status, telemetry=telemetry, hours=hours, peer_filter=peer,
             windows=_WINDOW_LABELS, when=_when, size=_size, duration=_duration, csrf=csrf_token(),
             rules_integrity=rules_integrity, ru_rule=DEFAULT_RULES))
-        response.headers["Content-Security-Policy"] = rules_csp
+        response.headers["Content-Security-Policy"] = rules_csp + "; connect-src 'self'"
         return response
 
     @app.post("/network/relay/preview")
@@ -160,10 +160,12 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         require_csrf()
+        draft = "rules" in request.form
+        extra = {"rules": request.form["rules"], "priority": request.form.get("priority", "")} if draft else {}
         try:
             row = client.relay_preview(address=request.form.get("address", "").strip(),
                                        name=request.form.get("domain", "").strip(),
-                                       revision=request.form.get("revision", ""))
+                                       revision=request.form.get("revision", ""), **extra)
             label = ("Правило " + str(row["match"])) if row["match"] else "Без совпадения"
             action = {"direct": "напрямую через этот сервер", "tunnel": "в туннель",
                       "block": "блок"}.get(row["target"], "не определено")
@@ -175,10 +177,16 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
                     suffix = f" По последнему замеру выход: {row['peer']}."
                 else:
                     suffix = " Нет подтверждённого выхода: туннельный трафик блокируется."
+            if draft:
+                return {"message": f"Черновик: {label} → {action}.{suffix}"}
             flash(f"Предпросмотр: {label} → {action}.{suffix}")
         except AgentRejected:
+            if draft:
+                return {"message": "Проверьте правила, выходы, адрес и наличие геобаз."}, 400
             flash("Предпросмотр не получен. Проверьте адрес, геобазы и актуальность страницы.", "error")
         except AgentUnavailable:
+            if draft:
+                return {"message": "Служба маршрутизации недоступна."}, 503
             flash("Служба маршрутизации недоступна.", "error")
         return redirect(url_for("relay_page", _anchor="relay-preview"), code=303)
 

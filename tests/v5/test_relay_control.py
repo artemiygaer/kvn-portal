@@ -182,6 +182,10 @@ class RelayControlTests(TestCase):
         self.assertEqual(self.store.preview(address="192.0.2.42", name="пример.рф", revision=revision),
                          {"match": 2, "target": "direct", "peer": None, "ipv6_blocked": False})
         self.assertEqual(self.store.preview(address="192.0.2.42", name="", revision=revision)["target"], "block")
+        draft = self.store.preview(address="192.0.2.42", name="", revision=revision, priority="b",
+                                   rules="a: ip:192.0.2.0/24")
+        self.assertEqual(draft["target"], "direct")
+        self.assertEqual(self.store.status()["revision"], revision)
         self.assertEqual(self.store.preview(address="2001:db8::1", name="", revision=revision),
                          {"match": None, "target": "tunnel", "peer": None, "ipv6_blocked": True})
         with self.assertRaisesRegex(ValueError, "изменились"):
