@@ -2,12 +2,12 @@
 {% if status %}
 {% if status.server %}<p class="host-meta"><span class="badge badge-ok">Агент доступен</span> {{ status.server.name }} · Linux {{ status.server.kernel }}</p>{% else %}<span class="badge badge-ok">Агент доступен</span>{% endif %}
 <dl class="metrics">
-  <div class="panel"><dt data-stat="cpu" data-value="{{ status.cpu_percent if status.cpu_percent is not none else '' }}">CPU</dt><dd>{{ ('%.1f'|format(status.cpu_percent)) ~ ' %' if status.cpu_percent is not none else 'Нет второй выборки' }}</dd></div>
-  <div class="panel"><dt data-stat="memory" data-value="{{ status.memory.available_bytes }}">Свободная память</dt><dd>{{ '%.0f'|format(status.memory.available_bytes / 1048576) }} МиБ</dd></div>
-  <div class="panel"><dt>Свободный диск</dt><dd>{{ '%.1f'|format(status.disk.free_bytes / 1073741824) }} ГиБ</dd></div>
+  <div class="panel"><dt data-stat="cpu" data-value="{{ status.cpu_percent if status.cpu_percent is not none else '' }}">CPU</dt><dd>{{ ('%.1f'|format(status.cpu_percent)|replace('.', ',')) ~ ' %' if status.cpu_percent is not none else 'Нет второй выборки' }}</dd></div>
+  <div class="panel"><dt data-stat="memory" data-value="{{ status.memory.available_bytes }}">Свободная память</dt><dd>{{ status.memory.available_bytes|byte_size }}</dd></div>
+  <div class="panel"><dt>Свободный диск</dt><dd>{{ status.disk.free_bytes|byte_size }}</dd></div>
   <div class="panel"><dt>Время работы</dt><dd>{% set t=status.uptime_seconds|int %}{% if t >= 86400 %}{{ t // 86400 }} д {% endif %}{{ t // 3600 % 24 }} ч {{ t // 60 % 60 }} мин</dd></div>
-  <div class="panel"><dt data-stat="rx" data-value="{{ status.network.received_bytes }}">Сеть · принято</dt><dd>{{ '%.1f'|format(status.network.received_bytes / 1048576) }} МиБ</dd></div>
-  <div class="panel"><dt data-stat="tx" data-value="{{ status.network.sent_bytes }}">Сеть · отправлено</dt><dd>{{ '%.1f'|format(status.network.sent_bytes / 1048576) }} МиБ</dd></div>
+  <div class="panel"><dt data-stat="rx" data-value="{{ status.network.received_bytes }}">Сеть · принято</dt><dd>{{ status.network.received_bytes|byte_size }}</dd></div>
+  <div class="panel"><dt data-stat="tx" data-value="{{ status.network.sent_bytes }}">Сеть · отправлено</dt><dd>{{ status.network.sent_bytes|byte_size }}</dd></div>
 </dl>
 {% else %}<p role="status" class="alert">Агент недоступен. Попробуйте обновить страницу позже.</p>{% endif %}
 <section class="panel">

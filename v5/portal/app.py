@@ -208,11 +208,15 @@ class StatusCache:
 
 def create_app(config=None, *, client=None, login_budget=None, package_client=None, lifecycle_client=None,
                users_client=None, migration_client=None, console_client=None, core_update_client=None):
+    from v5.core.maintenance.auth_log import record
+    from .security_routes import register_security
+    from .units import byte_size
     path = None
     if config is None:
         path = Path(os.environ.get("KVN_V5_WEB_CONFIG", "/etc/kvn-v5/web/config.json"))
         config = json.loads(path.read_text(encoding="utf-8"))
     app = Flask(__name__)
+    app.jinja_env.filters["byte_size"] = byte_size
     app.jinja_env.globals["navigation_integrity"] = NAV_INTEGRITY
     # Прокси очищает пользовательский заголовок и задаёт собственный префикс.
     from werkzeug.middleware.proxy_fix import ProxyFix
@@ -302,13 +306,16 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
             require_csrf()
             # Unix upstream доступен только TLS-шлюзу; клиентский заголовок шлюз перезаписывает.
             address = request.headers.get("X-KVN-Client-IP", request.remote_addr or "local")
+            username = request.form.get("login", "")
             if not budget.allow(address) or not budget.scrypt_slot.acquire(blocking=False):
+                record(address, username, "limited")
                 return render_template("login.html", csrf=csrf_token(), error="Слишком много попыток. Повторите позже."), 429
             try:
                 password_ok = verify_admin_password(request.form.get("password", ""), config["password_hash"])
             finally:
                 budget.scrypt_slot.release()
-            user_ok = hmac.compare_digest(request.form.get("login", "").encode(), config["login"].encode())
+            user_ok = hmac.compare_digest(username.encode(), config["login"].encode())
+            record(address, username, "ok" if password_ok and user_ok else "failed")
             if not (password_ok and user_ok):
                 return render_template("login.html", csrf=csrf_token(), error="Неверный логин или пароль."), 401
             budget.clear(address)
@@ -344,6 +351,7 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
 
     from .name_routes import register_names
     register_names(app, core_updates, downloads, csrf_token, require_csrf, verify_ssh_admin)
+    register_security(app, core_updates, downloads, csrf_token, require_csrf, verify_ssh_admin)
 
     @app.route("/settings/tls", methods=["GET", "POST"])
     def tls_settings():

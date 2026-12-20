@@ -72,7 +72,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Модуль <select name="module">{% for module in modules %}<option>{{ module }}</option>{% endfor %}</select></label>
     <label>Версия модуля <input name="version" placeholder="1.0.0" maxlength="29" required></label>
-    <label>Тег релиза, если не последний <input name="tag" placeholder="v5.0.0" maxlength="30"></label>
+    <label>Тег релиза, если не последний <input name="tag" placeholder="Последний стабильный" maxlength="30"></label>
     <button type="submit">Скачать и проверить</button>
   </form></details>
 </section>

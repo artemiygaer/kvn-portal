@@ -40,6 +40,10 @@ _METHODS.update({"core.system_status": frozenset(), "core.system_check": frozens
                  "core.system_install": frozenset({"plan", "confirm"}), "core.system_reboot": frozenset({"confirm"})})
 _METHODS["core.shell_control"] = frozenset({"action", "confirm"})
 _METHODS["core.diagnose"] = frozenset()
+_METHODS.update({"core.guard_status": frozenset(), "core.guard_install": frozenset(),
+                 "core.guard_unban": frozenset(("jail", "ip")),
+                 "core.guard_save": frozenset(("ssh", "web", "attempts", "window", "duration", "ssh_port", "trusted")),
+                 "core.auth_log": frozenset(("source", "result"))})
 _METHODS["core.names"] = frozenset(("action", "value", "revision", "origin"))
 _METHODS["core.module_catalog"] = frozenset()
 _METHODS.update({"core.relay_status": frozenset(),
@@ -277,6 +281,14 @@ class PortalUpdateApplication:
         method, params = request["method"], request["params"]
         if method not in ("core.upload", "core.relay_geo") and stream.read(1):
             raise UpdateStoreError("invalid_request")
+        if method == "core.auth_log":
+            from .auth_log import recent
+            return recent(**params)
+        if method.startswith("core.guard_"):
+            from . import guard
+            if method == "core.guard_status":
+                return guard.status()
+            return guard.dispatch(method.removeprefix("core.guard_"), params)
         if method == "core.module_catalog":
             return {"items": self.github.modules()}
         if method == "core.names":

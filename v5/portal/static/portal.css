@@ -262,3 +262,25 @@ dl.metrics { gap: .85rem; }
   .nav-panel a { padding-block: .65rem; }
   .workspace .topbar button { min-height: 2.6rem; }
 }
+.guard-heading, .entry-filter { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.guard-heading > :is(h1,h2,p) { margin: .4rem 0; }
+.guard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .85rem; }
+.guard-grid > * { min-width: 0; overflow-wrap: anywhere; }
+.guard-grid > .panel { margin: 0 0 .85rem; }
+.panel form:has(.guard-grid), .panel form.entry-filter { max-width: none; }
+.panel form > .guard-grid { width: 100%; }
+.guard-grid label:has(input[type=checkbox]) { background: var(--active); border-radius: .55rem; padding: .8rem; }
+.panel form.entry-filter { display: flex; justify-content: start; align-items: end; margin-bottom: 1.2rem; }
+.entry-filter label { min-width: 11rem; margin: 0; }
+.entry-filter select { margin-bottom: 0; }
+.entry-failed { background: var(--warn-bg); color: var(--warn); }
+.auth-entries td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 47rem) {
+  .entry-filter > * { width: 100%; }
+  .auth-entries table { min-width: 0; }
+  .auth-entries thead { position: absolute; clip-path: inset(50%); }
+  .auth-entries tbody, .auth-entries tr { display: grid; width: 100%; min-width: 0; }
+  .auth-entries tr { margin-bottom: 1rem; }
+  .auth-entries td { display: flex; gap: .75rem; align-items: center; justify-content: space-between; text-align: right; }
+  .auth-entries td::before { content: attr(data-label); color: var(--muted); text-align: left; }
+}

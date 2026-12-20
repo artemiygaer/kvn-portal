@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Защита входа{% endblock %}
+{% macro confirm() %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Пароль администратора <input name="admin_password" type="password" autocomplete="current-password" required></label>
+{% endmacro %}
+{% block body %}
+<p class="eyebrow">Доступ</p>
+{% for msg in get_flashed_messages() %}<p role="status" class="alert">{{ msg }}</p>{% endfor %}
+<div class="guard-heading"><h1>Защита входа</h1><a href="{{ url_for('auth_log') }}">Журнал входов →</a></div>
+<p>Fail2ban временно блокирует адрес на том порту, где повторяются ошибки входа.</p>
+{% if not state %}
+<p class="alert" role="status">Не удалось получить данные защиты. <a href="{{ url_for('guard_page') }}">Повторить запрос</a></p>
+{% elif not state.installed %}
+<section class="panel"><h2>Fail2ban не установлен</h2>
+<p>Установить Fail2ban, python3-systemd и nftables из репозиториев Debian? Защита включается отдельно.</p>
+<form method="post">{{ confirm() }}<button name="action" value="install">Установить Fail2ban</button></form></section>
+{% else %}
+{% set s=state.settings %}
+<div class="guard-heading"><p><strong>Fail2ban</strong>
+{% if state.unavailable %}<span class="badge">Нет ответа</span>
+{% elif state.active %}<span class="badge badge-ok">Служба работает</span>
+{% else %}<span class="badge">Остановлен</span>{% endif %}</p>
+<a href="{{ url_for('guard_page') }}">Обновить состояние</a></div>
+{% if state.other %}<p class="alert">Есть другие правила Fail2ban. Они управляются на сервере и могут блокировать вход независимо от панели.</p>{% endif %}
+<div class="guard-grid">
+{% for rule, label, port, wanted in [('portal-ssh','SSH',s.ssh_port,s.ssh),('portal-web','Веб-панель',state.port,s.web)] %}
+{% set jail=state.rules.get(rule) %}
+<section class="panel">
+<div class="guard-heading"><h2>{{ label }}</h2><span class="badge{% if jail %} badge-ok{% endif %}">{{ 'Защита включена' if jail else 'Статус неизвестен' if state.unavailable else 'Защита не активна' }}</span></div>
+<p>TCP/{{ port }} · Блокировок сейчас: <strong>{{ jail.count if jail else '—' }}</strong></p>
+{% if wanted != (jail is not none) %}<p class="alert">Состояние не совпадает с настройкой.</p>{% endif %}
+{% if jail and jail.count %}
+<details><summary>Заблокированные адреса</summary>
+{% for ip in jail.ips %}
+<details><summary><code>{{ ip }}</code></summary>
+<form method="post"><input type="hidden" name="jail" value="{{ rule }}"><input type="hidden" name="ip" value="{{ ip }}">
+{{ confirm() }}<button name="action" value="unban" class="secondary">Разблокировать {{ ip }}</button></form></details>
+{% endfor %}
+{% if jail.count > 100 %}<p>Показаны первые 100 адресов.</p>{% endif %}</details>
+{% endif %}
+</section>
+{% endfor %}
+</div>
+{% if state.editable %}
+<section class="panel"><h2>Правила блокировки</h2>
+<form method="post">
+<div class="guard-grid">
+<label><input name="ssh" type="checkbox" value="yes" {% if s.ssh %}checked{% endif %}> Защищать SSH</label>
+<label><input name="web" type="checkbox" value="yes" {% if s.web %}checked{% endif %}> Защищать панель · TCP/{{ state.port }}</label>
+<label>Порт SSH<input type="number" min="1" max="65535" name="ssh_port" value="{{ s.ssh_port }}" required><small>Укажите действующий TCP-порт. Настройки sshd не меняются.</small></label>
+<label>Ошибок до блокировки<input type="number" min="3" max="50" name="attempts" value="{{ s.attempts }}" required></label>
+<label>Период подсчёта, мин<input type="number" min="1" max="1440" name="window" value="{{ s.window }}" required></label>
+<label>Срок блокировки, мин<input type="number" min="1" max="10080" name="duration" value="{{ s.duration }}" required></label>
+</div>
+<label>Доверенные IP-адреса<input name="trusted" value="{{ s.trusted }}" maxlength="700" placeholder="Например, 192.0.2.15 2001:db8::1"></label>
+<small>До 16 отдельных IP через пробел. Ваш адрес: <code>{{ client_ip or 'не определён' }}</code>. Не добавляйте общедоступный прокси.</small>
+<p>Оставьте открытой резервную SSH-сессию. Чтобы остановить оба правила, снимите обе галочки. Остальные правила сохранятся.</p>
+{{ confirm() }}<button name="action" value="save">Применить настройки</button></form></section>
+{% else %}<p class="alert">Файлы правил изменены вне портала. Автоматическая перезапись запрещена.</p>{% endif %}
+{% endif %}
+<details class="panel"><summary>Диагностика по SSH</summary>
+<pre>systemctl status fail2ban --no-pager
+journalctl -u fail2ban -n 50 --no-pager
+fail2ban-client -t
+fail2ban-client status
+fail2ban-client status portal-ssh
+fail2ban-client status portal-web</pre>
+<p>Если пакеты отсутствуют: <code>apt-get install fail2ban python3-systemd nftables</code>. Проверьте уже существующие правила перед включением новых.</p>
+</details>
+{% endblock %}

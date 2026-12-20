@@ -4,7 +4,7 @@
 <div class="page-heading"><div><p class="eyebrow">Сервер</p><h1>Диагностика</h1></div><a class="button secondary" href="{{ url_for('diagnostics') }}">Проверить снова</a></div>
 {% if not data %}<p role="alert" class="alert">Служба диагностики не отвечает. Проверьте её через SSH.</p>
 {% else %}
-<p>{{ 'Web и nginx в Docker' if data.docker else 'Системные пакеты Debian' }} · свободно {{ '%.1f'|format(data.free / 1073741824) }} ГиБ</p>
+<p>{{ 'Web и nginx в Docker' if data.docker else 'Системные пакеты Debian' }} · свободно {{ data.free|byte_size }}</p>
 {% if data.mask not in ('masked','not-found','unknown') %}<p class="alert">Системный nginx не заблокирован. Перед обновлением проверьте, обслуживает ли он сторонние сайты. Панель не останавливает его автоматически.</p>{% endif %}
 <div class="overview-grid">
 <section class="panel"><h2>Службы</h2>

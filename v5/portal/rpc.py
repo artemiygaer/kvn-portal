@@ -86,7 +86,7 @@ class HostClient:
         maximum = (512 * 1024 if method in {"users.profiles", "users.subscription"}
                    else 2 * 1024 * 1024 if method == "observe.history"
                    else 256 * 1024 if method == "observe.live"
-                   else 65536 if method in {"relay.history", "core.status"}
+                   else 65536 if method in {"relay.history", "core.status", "core.auth_log", "core.guard_status"}
                    else 32768 if method in {"tls.status", "users.list", "users.config", "lifecycle.plan", "ssh.export",
                                             "observe.ssh"} else 8192)
         try:
@@ -152,6 +152,17 @@ class PackageClient(HostClient):
 
 
 class CoreUpdateClient(HostClient):
+    def guard_status(self):
+        return self._request("core.guard_status", {}, timeout=17)
+
+    def auth_log(self, source, result):
+        return self._request("core.auth_log", {"source": source, "result": result}, timeout=15)
+
+    def guard_action(self, action, params):
+        if action not in ("save", "install", "unban"):
+            raise ValueError
+        return self._request("core.guard_" + action, params, timeout=220)
+
     def names(self, params):
         return self._request("core.names", params, timeout=220)
 

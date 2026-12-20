@@ -38,13 +38,8 @@ def _when(stamp):
 
 
 def _size(amount):
-    if amount is None:
-        return "—"
-    value = amount
-    for unit in ("Б", "КиБ", "МиБ", "ГиБ"):
-        if value < 1024 or unit == "ГиБ":
-            return f"{value:.0f} {unit}" if unit == "Б" else f"{value:.1f} {unit}"
-        value /= 1024
+    from .units import byte_size
+    return byte_size(amount)
 
 
 def _duration(seconds):

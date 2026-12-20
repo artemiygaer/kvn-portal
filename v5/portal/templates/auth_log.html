@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Журнал входов{% endblock %}
+{% block body %}
+<p class="eyebrow">Доступ</p>
+<div class="guard-heading"><h1>Журнал входов</h1><a href="{{ url_for('guard_page') }}">Защита входа →</a></div>
+<p>До 100 последних попыток за 24 часа из системного журнала. По каждому источнику проверяются 500 последних записей. Время указано в UTC.</p>
+<section class="panel">
+<form class="entry-filter" method="get">
+<label>Источник<select name="source">{% for key, title in [('all','Все входы'),('ssh','SSH'),('web','Веб-панель')] %}
+<option value="{{ key }}"{% if source == key %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+<label>Результат<select name="result">{% for key, title in [('all','Все попытки'),('ok','Успешные'),('failed','Неудачные')] %}
+<option value="{{ key }}"{% if result == key %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+<button>Показать</button></form>
+{% if log is none or log.partial %}<p role="status" class="alert">Журнал доступен не полностью. Проверьте службу журнала на узле.</p>{% endif %}
+{% if log and log.rows %}
+<div class="table-scroll auth-entries" tabindex="0" role="region" aria-label="Попытки входа"><table>
+<thead><tr><th>Время (UTC)</th><th>Вход</th><th>Учётная запись</th><th>IP-адрес</th><th>Результат</th></tr></thead>
+<tbody>{% for row in log.rows %}
+<tr><td data-label="UTC">{{ row.time }}</td><td data-label="Вход">{{ 'SSH' if row.source == 'ssh' else 'Веб-панель' }}</td>
+<td data-label="Учётная запись">{{ row.user }}</td><td data-label="IP"><code>{{ row.ip }}</code></td>
+<td data-label="Результат"><span class="badge {{ 'badge-ok' if row.result == 'ok' else 'entry-failed' }}">{{ {'ok':'Успешно','failed':'Отказ','limited':'Лимит попыток'}[row.result] }}</span></td></tr>
+{% endfor %}</tbody></table></div>
+{% elif log and not log.partial %}<p>Подходящих попыток входа нет.</p>{% endif %}
+</section>
+{% endblock %}

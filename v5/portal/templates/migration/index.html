@@ -22,7 +22,7 @@
 {% else %}
 <section class="panel">
   <h2>Импорт</h2>
-  <p>Архив v4.2 или v5, до 8 МиБ. Сначала проверьте список. Установка модулей и их включение — отдельные действия.</p>
+  <p>Архив .kvn до 8 МиБ. Сначала проверьте список. Установка модулей и их включение — отдельные действия.</p>
   <form method="post" action="{{ url_for('migration.submit', action='preview') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="migration-archive">Архив .kvn</label><input id="migration-archive" type="file" name="archive" accept=".kvn" required>

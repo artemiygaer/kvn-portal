@@ -80,7 +80,13 @@
                 if (!last || y < last.y || now <= last.now) continue;
                 y = (y - last.y) * 1000 / (now - last.now);
                 const rate = document.createElement("small");
-                rate.textContent = (y / 1024).toLocaleString("ru", {maximumFractionDigits: 1}) + " КиБ/с";
+                const units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"];
+                let speed = y, index = 0;
+                while (Math.round(speed * 10) >= 10240 && index < units.length - 1) {
+                    speed /= 1024;
+                    index++;
+                }
+                rate.textContent = speed.toLocaleString("ru", {maximumFractionDigits: 1}) + " " + units[index] + "/с";
                 cell.parentNode.append(rate);
             }
             const values = [...(series.get(key) || []).slice(-29), y];

@@ -27,10 +27,12 @@
             <a href="{{ url_for('logs') }}"{% if view == 'logs' %} aria-current="page"{% endif %}>Журнал событий<small>Операции панели и системные события</small></a>
           </div>
         </details>
-        <details class="nav-group{% if view in ('tls_settings', 'ssh_accounts', 'names_page') or view.startswith(('vpn_users.', 'migration.')) %} is-current{% endif %}">
+        <details class="nav-group{% if view in ('tls_settings', 'ssh_accounts', 'names_page', 'guard_page', 'auth_log') or view.startswith(('vpn_users.', 'migration.')) %} is-current{% endif %}">
           <summary class="nav-button">Доступ</summary>
           <div class="nav-panel">
             <a href="{{ url_for('ssh_accounts') }}"{% if view == 'ssh_accounts' %} aria-current="page"{% endif %}>Учётные записи SSH<small>Вход на сервер и ключи</small></a>
+            <a href="{{ url_for('guard_page') }}"{% if view == 'guard_page' %} aria-current="page"{% endif %}>Защита входа<small>Fail2ban и блокировки IP</small></a>
+            <a href="{{ url_for('auth_log') }}"{% if view == 'auth_log' %} aria-current="page"{% endif %}>Журнал входов<small>Попытки входа по SSH и в панель</small></a>
             <a href="{{ url_for('vpn_users.index') }}"{% if view.startswith(('vpn_users.', 'migration.')) %} aria-current="page"{% endif %}>Пользователи VPN<small>Карточки, права и конфигурации</small></a>
             <a href="{{ url_for('names_page') }}"{% if view == 'names_page' %} aria-current="page"{% endif %}>Имя и домены<small>Название и адреса панели</small></a>
             <a href="{{ url_for('tls_settings') }}"{% if view == 'tls_settings' %} aria-current="page"{% endif %}>Сертификаты HTTPS<small>Выпуск, импорт и продление</small></a>

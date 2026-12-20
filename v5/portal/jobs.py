@@ -44,4 +44,4 @@ class Downloads:
             except (AgentUnavailable, OSError, ValueError, KeyError, TypeError):
                 return {"name": name, "phase": "failed"}
             return {"name": name, "phase": "done", "prepared": result if name == "module" else None,
-                    "code": result.get("code") if name == "names" else None}
+                    "code": result.get("code") if name in ("names", "guard") else None}
