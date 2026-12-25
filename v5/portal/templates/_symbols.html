@@ -1,0 +1,17 @@
+{% macro icon(key) -%}
+  {% set paths = {
+    'overview': 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    'server': 'M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1',
+    'shield': 'M12 2l8 3v6q0 7-8 11Q4 18 4 11V5z M8 12l3 3 5-6',
+    'network': 'M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4',
+    'rotate': 'M4 5v6h6 M20 19v-6h-6 M4 11a8 8 0 0 1 15-3 M20 13a8 8 0 0 1-15 3',
+    'shell': 'M3 5l7 7-7 7 M12 19h9',
+    'cpu': 'M5 5h14v14H5z M9 9h6v6H9z M9 2v3 M15 2v3 M9 19v3 M15 19v3 M2 9h3 M2 15h3 M19 9h3 M19 15h3',
+    'mem': 'M2 5h20v12H2z M6 9v4 M10 9v4 M14 9v4 M18 9v4 M5 17v3 M9 17v3 M15 17v3 M19 17v3',
+    'disk': 'M2 13l4-9h12l4 9v7H2z M2 13h20 M6 16.5h1 M10 16.5h1',
+    'time': 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 6v6l4 2',
+    'rx': 'M12 3v13 M6 10l6 6 6-6 M4 20h16',
+    'tx': 'M12 16V3 M6 9l6-6 6 6 M4 20h16'
+  } %}
+  <svg class="symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="{{ paths[key] }}"/></svg>
+{%- endmacro %}

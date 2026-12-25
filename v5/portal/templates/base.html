@@ -1,3 +1,4 @@
+{% from '_symbols.html' import icon %}
 <!doctype html>
 <html lang="ru">
 <head>
@@ -18,9 +19,9 @@
       </div>
       <nav id="sections" class="portal-nav" aria-label="Основная навигация">
         {% set view = request.endpoint or '' %}
-        <a class="nav-button" href="{{ url_for('dashboard') }}"{% if view == 'dashboard' %} aria-current="page"{% endif %}>Обзор</a>
+        <a class="nav-button" href="{{ url_for('dashboard') }}"{% if view == 'dashboard' %} aria-current="page"{% endif %}>{{ icon('overview') }}Обзор</a>
         <details class="nav-group{% if view in ('logs', 'observability', 'observation_history', 'diagnostics') %} is-current{% endif %}">
-          <summary class="nav-button">Сервер</summary>
+          <summary class="nav-button">{{ icon('server') }}Сервер</summary>
           <div class="nav-panel">
             <a href="{{ url_for('observability') }}"{% if view in ('observability', 'observation_history') %} aria-current="page"{% endif %}>Сеансы SSH и процессы<small>Подключения, нагрузка и история</small></a>
             <a href="{{ url_for('diagnostics') }}"{% if view == 'diagnostics' %} aria-current="page"{% endif %}>Диагностика<small>Службы, порты и шлюз</small></a>
@@ -28,27 +29,27 @@
           </div>
         </details>
         <details class="nav-group{% if view in ('tls_settings', 'ssh_accounts', 'names_page', 'guard_page', 'auth_log') or view.startswith(('vpn_users.', 'migration.')) %} is-current{% endif %}">
-          <summary class="nav-button">Доступ</summary>
+          <summary class="nav-button">{{ icon('shield') }}Доступ</summary>
           <div class="nav-panel">
             <a href="{{ url_for('ssh_accounts') }}"{% if view == 'ssh_accounts' %} aria-current="page"{% endif %}>Учётные записи SSH<small>Вход на сервер и ключи</small></a>
             <a href="{{ url_for('guard_page') }}"{% if view == 'guard_page' %} aria-current="page"{% endif %}>Защита входа<small>Fail2ban и блокировки IP</small></a>
             <a href="{{ url_for('auth_log') }}"{% if view == 'auth_log' %} aria-current="page"{% endif %}>Журнал входов<small>Попытки входа по SSH и в панель</small></a>
-            <a href="{{ url_for('vpn_users.index') }}"{% if view.startswith(('vpn_users.', 'migration.')) %} aria-current="page"{% endif %}>Пользователи VPN<small>Карточки, права и конфигурации</small></a>
+            <a href="{{ url_for('vpn_users.index') }}"{% if view.startswith(('vpn_users.', 'migration.')) %} aria-current="page"{% endif %}>Пользователи модулей<small>Карточки, права и конфигурации</small></a>
             <a href="{{ url_for('names_page') }}"{% if view == 'names_page' %} aria-current="page"{% endif %}>Имя и домены<small>Название и адреса панели</small></a>
             <a href="{{ url_for('tls_settings') }}"{% if view == 'tls_settings' %} aria-current="page"{% endif %}>Сертификаты HTTPS<small>Выпуск, импорт и продление</small></a>
           </div>
         </details>
         <details class="nav-group{% if view in ('modules_page', 'module_action') or view.startswith(('site_', 'relay_')) %} is-current{% endif %}">
-          <summary class="nav-button">Сервисы</summary>
+          <summary class="nav-button">{{ icon('network') }}Сервисы</summary>
           <div class="nav-panel">
-            <a href="{{ url_for('modules_page', view='list') if view not in ('modules_page','module_action') or request.args.get('view') else url_for('modules_page') }}"{% if view in ('modules_page', 'module_action') %} aria-current="page"{% endif %}>Модули VPN<small>Каталог и управление сервисами</small></a>
+            <a href="{{ url_for('modules_page', view='list') if view not in ('modules_page','module_action') or request.args.get('view') else url_for('modules_page') }}"{% if view in ('modules_page', 'module_action') %} aria-current="page"{% endif %}>Модули<small>Каталог и управление сервисами</small></a>
             <a href="{{ url_for('relay_page',tab='tunnels') }}"{% if view.startswith('relay_pair') or request.args.get('tab')=='tunnels' and view=='relay_page' %} aria-current="page"{% endif %}>Туннели<small>Соединения и трафик</small></a>
             <a href="{{ url_for('relay_page',tab='rules') }}"{% if view.startswith('relay_') and not view.startswith('relay_pair') and request.args.get('tab')!='tunnels' %} aria-current="page"{% endif %}>Правила маршрутизации<small>Клиенты, выходы, геобазы</small></a>
             <a href="{{ url_for('site_settings') }}"{% if view.startswith('site_') %} aria-current="page"{% endif %}>Публичная страница<small>Что видят посетители по HTTP/HTTPS</small></a>
           </div>
         </details>
         <details class="nav-group{% if view in ('maintenance','updates_center') or view.startswith(('core_update_', 'system_update_')) %} is-current{% endif %}">
-          <summary class="nav-button">Обслуживание</summary>
+          <summary class="nav-button">{{ icon('rotate') }}Обслуживание</summary>
           <div class="nav-panel">
             <a href="{{ url_for('updates_center') }}"{% if view == 'updates_center' %} aria-current="page"{% endif %}>Центр обновлений<small>Каталог и история операций</small></a>
             <a href="{{ url_for('system_update_page') }}"{% if view == 'system_update_page' %} aria-current="page"{% endif %}>Обновления Debian<small>Пакеты сервера и ядро ОС</small></a>
@@ -56,7 +57,7 @@
             <a href="{{ url_for('maintenance') }}"{% if view == 'maintenance' %} aria-current="page"{% endif %}>Копии и восстановление<small>Резервная копия и аварийный доступ</small></a>
           </div>
         </details>
-        <a class="nav-button shell-link" href="{{ url_for('console_page') }}"{% if view == 'console_page' %} aria-current="page"{% endif %}>Shell</a>
+        <a class="nav-button shell-link" href="{{ url_for('console_page') }}"{% if view == 'console_page' %} aria-current="page"{% endif %}>{{ icon('shell') }}Shell</a>
       </nav>
       {% if session.get('csrf') %}
       <form class="topbar-logout" action="{{ url_for('logout') }}" method="post"><input type="hidden" name="csrf" value="{{ session['csrf'] }}"><button class="secondary" type="submit">Выйти</button></form>

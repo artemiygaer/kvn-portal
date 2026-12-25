@@ -22,6 +22,7 @@ from .observability.history import History, WINDOWS, summarize
 from .observability.ssh import session_id
 from .network.relay_history import PEER_FILTER, WINDOWS as RELAY_WINDOWS
 from .network.relay_monitor import RelayMonitor
+from .network.relay_control import RelayStore
 from .network.relay_pair_jobs import PairJobs
 from .network.relay_pairing import PairInputError
 from .packages.manifest import PackageError
@@ -86,6 +87,7 @@ class AgentApplication:
         self.observer = observer
         self.history = history
         self.relay = relay
+        self.relay_reader = RelayStore()
 
     def _tls_dispatch(self, method, params, body):
         try:
@@ -177,6 +179,13 @@ class AgentApplication:
                 or not isinstance(request["method"], str) or not isinstance(request["params"], dict)):
             return {"ok": False, "error": "invalid_request"}
         method, params = request["method"], request["params"]
+        if method == "relay.snapshot":
+            if body is not None or params:
+                return {"ok": False, "error": "invalid_request"}
+            try:
+                return {"ok": True, "result": self.relay_reader.status()}
+            except (OSError, ValueError, RecursionError):
+                return {"ok": False, "error": "relay_unavailable"}
         if method == "relay.history" and self.relay is not None:
             if (body is not None or params.keys() != {"peer", "hours"} or type(params["peer"]) is not str
                     or not PEER_FILTER.fullmatch(params["peer"]) or type(params["hours"]) is not int
@@ -340,6 +349,11 @@ def _schedule_maintenance():
 
     try:
         schedule()
+    except (OSError, SubprocessError):
+        audit.record("maintenance.release_check", False)
+    from .network.relay_refresh import schedule as schedule_geo
+    try:
+        schedule_geo()
     except (OSError, SubprocessError):
         audit.record("maintenance.release_check", False)
 

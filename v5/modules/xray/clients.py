@@ -88,7 +88,7 @@ class ClientProfile:
         if self.flow:
             user["flow"] = self.flow
         return {"protocol": "vless", "settings": {
-            "vnext": [{"address": self.endpoint.name, "port": self.port, "users": [user]}]},
+            "address": self.endpoint.name, "port": self.port, **user},
             "streamSettings": settings}
 
 

@@ -4,7 +4,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -13,8 +13,9 @@ import time
 
 from v5.core.private_files import private_directory, read_private, write_private
 
-from .geodata import MAX_DATA, load_ips, load_sites
+from .geodata import MAX_DATA, load_sites, match_ips
 from .relay_nft import ClientScope
+from . import relay_lists
 from .relay_policy import A, BLOCK, ExitGroup, Policy, Rule
 from .relay_ssh_scope import identity_list, selections
 
@@ -109,11 +110,17 @@ def enrollment(path=ENROLLMENT):
 
 
 def parse_rules(source):
+    return _parse_policy(source, ENROLLMENT)[0]
+
+
+def _parse_policy(source, config):
     if not isinstance(source, str) or len(source.encode("utf-8")) > MAX_RULES:
         raise ValueError("Список правил слишком большой")
     names = {"a": A, "block": BLOCK, "tunnel": "exits"}
     keys = {"ip": "cidrs", "domain": "suffixes", "geoip": "geoip", "geosite": "geosite"}
     result = []
+    fallback = None
+    expanded = 0
     for number, line in enumerate(source.splitlines(), start=1):
         text = line.strip()
         if not text or text.startswith("#"):
@@ -123,9 +130,24 @@ def parse_rules(source):
         enabled = not kind.startswith("!")
         args = {key: [] for key in keys.values()}
         try:
+            if kind == "default" and sep and fallback is None:
+                fallback = names[values.strip()]
+                continue
             if not sep or len(result) >= 32:
                 raise ValueError
-            for token in values.split():
+            tokens = []
+            for item in values.split():
+                if item.startswith("list:"):
+                    name = item[5:]
+                    if not relay_lists.NAME.fullmatch(name):
+                        raise ValueError
+                    tokens.extend(relay_lists.load(config, name))
+                else:
+                    tokens.append(item)
+                if expanded + len(tokens) > relay_lists.MAX_ITEMS:
+                    raise ValueError
+            expanded += len(tokens)
+            for token in tokens:
                 key, separator, value = token.partition(":")
                 if not separator or not value:
                     raise ValueError
@@ -134,7 +156,7 @@ def parse_rules(source):
                                **{key: tuple(value) for key, value in args.items()}))
         except (KeyError, ValueError) as exc:
             raise ValueError(f"Строка {number}: неверное правило") from exc
-    return tuple(result)
+    return tuple(result), fallback
 
 
 def client_assignment(value):
@@ -158,8 +180,8 @@ def has_sources(enrolled, clients):
                 (legacy.uids or any(name not in CLIENT_INTERFACES for name in legacy.interfaces))))
 
 
-def settings(source, priority, enabled, enrolled, *, clients=None, local=False):
-    rows = parse_rules(source)
+def settings(source, priority, enabled, enrolled, *, clients=None, local=False, config=ENROLLMENT):
+    rows, fallback = _parse_policy(source, config)
     if not isinstance(priority, str) or len(priority) > 160 or type(enabled) is not bool:
         raise ValueError("Неверные параметры маршрутизации")
     selected = tuple(item for item in re.split(r"[,\s]+", priority.strip()) if item)
@@ -169,13 +191,14 @@ def settings(source, priority, enabled, enrolled, *, clients=None, local=False):
     local = not known or (local and not selected)
     if len(selected) != len(set(selected)) or not set(selected) <= set(known) or enabled and not (local or selected):
         raise ValueError("Укажите неповторяющиеся зарегистрированные выходы")
-    if local and any(row.target == "exits" for row in rows):
+    if local and (fallback == "exits" or any(row.target == "exits" for row in rows)):
         raise ValueError("Для действия «В туннель» укажите хотя бы один подключённый выход")
     if clients is not None:
         clients = client_assignment(clients)
     if enabled and not has_sources(enrolled, clients):
         raise ValueError("Сначала выделите входы клиентского трафика")
-    policy = Policy(rows, (), A) if local else Policy(rows, (ExitGroup("exits", selected or known),), "exits")
+    groups = () if local else (ExitGroup("exits", selected or known),)
+    policy = Policy(rows, groups, fallback or (A if local else "exits"))
     result = {"rules": source, "priority": ", ".join(selected), "enabled": enabled}
     if local:
         result["local"] = True
@@ -184,9 +207,22 @@ def settings(source, priority, enabled, enrolled, *, clients=None, local=False):
     return result, policy
 
 
+def auto_status(config):
+    try:
+        record = json.loads(read_private(config.parent / "geo-auto.json", 1024))
+    except (FileNotFoundError, ValueError):
+        return {}
+    if not isinstance(record, dict):
+        return {}
+    return {"enabled": record.get("enabled") is True,
+            "checked": record.get("checked") if type(record.get("checked")) is int else None,
+            "ok": record.get("ok") is True}
+
+
 class RelayStore:
     def __init__(self, root=PROVISION, config=ENROLLMENT):
         self.root, self.config = root, config
+        self._parsed = None
 
     def _read(self, name, default):
         try:
@@ -200,8 +236,19 @@ class RelayStore:
     def desired(self, enrolled):
         state = self._read("relay-settings.json", {"rules": DEFAULT_RULES if enrolled.peers else "",
                            "priority": ", ".join(peer.id for peer in enrolled.peers), "enabled": False})
-        return settings(state.get("rules"), state.get("priority"), state.get("enabled"), enrolled,
-                        clients=state.get("clients"), local=state.get("local", False))
+        # Набор под существующим именем неизменяем, пока на него ссылаются правила.
+        token = None
+        if "list:" in str(state.get("rules")):
+            try:
+                token = (self.config.parent / "lists").stat().st_mtime_ns
+            except FileNotFoundError:
+                pass
+        if self._parsed and (state, enrolled, token) == self._parsed[:3]:
+            return self._parsed[3]
+        result = settings(state.get("rules"), state.get("priority"), state.get("enabled"), enrolled,
+                          clients=state.get("clients"), local=state.get("local", False), config=self.config)
+        self._parsed = state, enrolled, token, result
+        return result
 
     def data(self, enrolled, policy, kind, parser):
         tags = frozenset(key for rule in policy.rules if rule.enabled for key in getattr(rule, kind))
@@ -225,16 +272,17 @@ class RelayStore:
         if self.revision(state) != revision:
             raise ValueError("Правила изменились; обновите страницу")
         if rules is not None:
-            _, policy = settings(rules, priority, False, enrolled, local=state.get("local", False))
-        ips = self.data(enrolled, policy, "geoip", load_ips) if address else {}
+            _, policy = settings(rules, priority, False, enrolled, local=state.get("local", False), config=self.config)
+        ip = ip_address(address) if address else None
+        ips = self.data(enrolled, policy, "geoip", lambda *args: match_ips(*args, ip)) if ip else {}
         sites = self.data(enrolled, policy, "geosite", load_sites) if name else {}
         observed = self.status()["observed"]
         ready = observed.get("ready", {}) if observed.get("revision") == revision and not observed["error"] else {}
         decision = policy.decide(address or None, name=name or None, client=True, ready=ready,
-                                 has_ip=lambda tag, addr: any(addr in ip_network(item) for item in ips[tag]),
+                                 has_ip=lambda tag, addr: ips[tag],
                                  has_domain=lambda tag, host: sites[tag].matches(host))
         target = policy.rules[decision.rule].target if decision.rule is not None else policy.default
-        ipv6_unsupported = address and ip_address(address).version == 6 and target == "exits"
+        ipv6_unsupported = ip is not None and ip.version == 6 and target == "exits"
         return {"match": decision.rule + 1 if decision.rule is not None else None,
                 "target": "tunnel" if target == "exits" else target,
                 "peer": None if ipv6_unsupported else decision.peer,
@@ -262,6 +310,15 @@ class RelayStore:
                        "revision": observed.get("revision") if isinstance(observed.get("revision"), str)
                        and re.fullmatch(r"[0-9a-f]{64}", observed["revision"], re.ASCII) else None}
         revision = self.revision(state)
+        if current.get("revision") == revision and current["armed"] and not current["error"]:
+            counters = observed.get("counters")
+            if type(counters) is dict:
+                current["counters"] = {
+                    key: {k: row[k] for k in ("packets", "bytes")}
+                    for key, row in counters.items()
+                    if re.fullmatch(r"default|[1-9][0-9]?", key) and type(row) is dict
+                    and all(type(row.get(k)) is int and row[k] >= 0 for k in ("packets", "bytes"))
+                }
         clients = state.get("clients", {"interfaces": [], "xray": False, "ssh": []})
         public = {**state}
         if "clients" in state:
@@ -273,12 +330,14 @@ class RelayStore:
                 "legacy_interfaces": [item for item in (enrolled.scope.interfaces if enrolled.scope else ())
                                       if item in CLIENT_INTERFACES],
                 "geo": {kind: row["version"] for kind, row in enrolled.geo.items()}, "dns": enrolled.dns is not None,
-                "geo_details": enrolled.geo, "dns_settings": enrolled.dns}
+                "geo_details": enrolled.geo, "dns_settings": enrolled.dns,
+                "lists": relay_lists.catalog(self.config),
+                "auto_geo": auto_status(self.config)}
 
     def save(self, *, rules, priority, enabled, revision, source_edit=None, select_ssh=selections, prepare=None):
         private_directory(self.root)
         fd = os.open(self.root / "relay-settings.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
-        with os.fdopen(fd, "rb") as lock:
+        with os.fdopen(fd, "rb") as lock, relay_lists.list_lock(self.root):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             enrolled = enrollment(self.config) or local_enrollment()
             current, _ = self.desired(enrolled)
@@ -292,7 +351,7 @@ class RelayStore:
                 # Снятие последнего источника выключает только применение правил, не их содержимое.
                 enabled = enabled and has_sources(enrolled, clients)
             candidate, _ = settings(rules, priority, enabled, enrolled, clients=clients,
-                                    local=current.get("local", False))
+                                    local=current.get("local", False), config=self.config)
             with prepare(current, candidate) if prepare is not None else nullcontext():
                 write_private(self.root / "relay-settings.json", json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
         return {"saved": True}

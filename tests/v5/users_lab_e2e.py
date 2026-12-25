@@ -17,7 +17,7 @@ from v5.packaging.build_module import build
 
 BASE = "/var/tmp/kvn-v5-phase10"
 FIXTURES = Path(__file__).with_name("fixtures")
-MODULES = (("xray", "26.10.31", XRAY_DIGEST), ("hysteria", HY_VERSION, HY_DIGEST))
+MODULES = (("xray", "26.12.22", XRAY_DIGEST), ("hysteria", HY_VERSION, HY_DIGEST))
 XRAY_IMAGE = f"ghcr.io/xtls/xray-core@sha256:{XRAY_DIGEST}"
 
 

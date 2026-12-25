@@ -94,6 +94,8 @@
             if (values.length < 2) continue;
             const hi = key === "cpu" ? 100 : Math.max(1, ...values);
             const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.classList.add("trend");
+            svg.setAttribute("preserveAspectRatio", "none");
             const path = document.createElementNS(svg.namespaceURI, "polyline");
             svg.setAttribute("viewBox", "0 0 116 26");
             svg.setAttribute("aria-hidden", "true");

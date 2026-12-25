@@ -96,7 +96,7 @@ def check():
             gateway.activate(site, *make_pair(ca, key, site, 601), check=check_nginx, reload=reload_nginx,
                              verify_live=lambda pair: verify_pair(pair, ca_file=ca), verify_restored=health)
             remote(ca, False)
-            assert packages.install(package_ticket(packages, '26.10.31')).version == '26.10.31'
+            assert packages.install(package_ticket(packages, '26.12.22')).version == '26.12.22'
             assert not adapter.running() and inspect_container(adapter.docker) is None and not MODULE_ROOT.exists()
             print('Проверенный offline-пакет установлен без запуска, ingress и рабочей конфигурации.', flush=True)
 
@@ -121,13 +121,13 @@ def check():
 
             def fail_candidate():
                 original_verify()
-                if packages.installed()[0]['version'] == '26.10.32':
+                if packages.installed()[0]['version'] == '26.12.23':
                     failures.append(inspect_container(adapter.docker)['id'])
                     raise LifecycleError('fixture_health_failed')
 
             adapter.verify = fail_candidate
             try:
-                lifecycle.upgrade('xray', package_ticket(packages, '26.10.32'))
+                lifecycle.upgrade('xray', package_ticket(packages, '26.12.23'))
             except LifecycleError as exc:
                 assert exc.code == 'module_upgrade_rolled_back', exc.code
             else:
@@ -135,7 +135,7 @@ def check():
             assert len(failures) == 1 and failures[0] != first
             assert inspect_container(adapter.docker)['id'] not in (first, failures[0])
             assert packages.pending_upgrade() is None and packages.installed()[0]['enabled']
-            assert packages.installed()[0]['version'] == '26.10.31' and digest_state() == state
+            assert packages.installed()[0]['version'] == '26.12.22' and digest_state() == state
             remote(ca, True)
             print('Ошибка health нового контейнера вернула старый подписанный пакет, настройки и ключи сохранены.', flush=True)
 

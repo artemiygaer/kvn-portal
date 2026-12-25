@@ -9,12 +9,13 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from v5.core.contracts import CORE_API_VERSION
+from v5.core.agent import AgentApplication
 from v5.core.credentials import hash_admin_password
 from v5.core.maintenance import portal_rpc
 from v5.core.maintenance.portal_store import UpdateStoreError
 from v5.core.network.relay_boot import check as boot_guard
 from v5.core.network.relay_control import DEFAULT_RULES, RelayStore, enrollment, parse_rules
-from v5.core.network.relay_nft import ClientScope, tables
+from v5.core.network.relay_nft import ClientNftables, ClientScope, tables
 from v5.core.network.relay_runtime import Runtime
 from v5.core.private_files import write_private
 from v5.portal.app import create_app
@@ -23,6 +24,55 @@ ORIGIN = "https://localhost:8443"
 
 
 class RelayControlTests(TestCase):
+    def test_snapshot_uses_running_agent_and_enforces_read_only_schema(self):
+        agent = AgentApplication(1007)
+        agent.relay_reader = self.store
+        call = {"version": CORE_API_VERSION, "method": "relay.snapshot", "params": {}}
+        self.assertEqual(agent.dispatch(1007, call)["result"], self.store.status())
+        self.assertEqual(agent.dispatch(1006, call)["error"], "forbidden")
+        self.assertEqual(agent.dispatch(1007, call, body=b"x")["error"], "invalid_request")
+        self.assertEqual(agent.dispatch(1007, {**call, "params": {"enabled": True}})["error"], "invalid_request")
+        backend = Mock()
+        backend.relay_snapshot.side_effect = self.store.status
+        app = create_app({"session_key": "test", "allowed_hosts": ["localhost:8443"]}, client=backend)
+        browser = app.test_client()
+        with browser.session_transaction(base_url=ORIGIN) as values:
+            values.update(admin=True, csrf="fixture")
+        self.assertIn(b"data-rule-editor", browser.get("/network/relay?tab=rules", base_url=ORIGIN).data)
+        backend.relay_snapshot.assert_called_once_with()
+
+    def test_list_upload_through_existing_gateway(self):
+        rpc, password = Mock(), "panel-test-password"
+        app = create_app({"session_key": "relay-test", "allowed_hosts": ["localhost:8443"],
+                          "password_hash": hash_admin_password(password)}, client=Mock(), core_update_client=rpc)
+        browser = app.test_client()
+        with browser.session_transaction(base_url=ORIGIN) as values:
+            values.update(admin=True, csrf="fixture")
+        def upload(length):
+            body = b"example.org\n#" + b"x" * (length - 13)
+            form = {"csrf": "fixture", "admin_password": password, "confirm": "yes", "name": "work",
+                    "list_file": (BytesIO(body), "work.txt")}
+            return browser.post("/network/relay/data/geo?action=list", data=form,
+                                base_url=ORIGIN, headers={"Origin": ORIGIN})
+        self.assertEqual(upload(131072).status_code, 303)
+        self.assertEqual(rpc.relay_list.call_args.kwargs["size"], 131072)
+        self.assertEqual(upload(131073).status_code, 413)
+        rpc.relay_list.assert_called_once()
+        rpc.relay_geo.assert_not_called()
+
+    def test_explicit_default_and_counter_aggregation(self):
+        state = self.store.status()
+        args = dict(revision=state["revision"], priority=state["settings"]["priority"],
+                    address="192.0.2.3", name="", rules="a: ip:192.0.2.3\nblock: ip:192.0.2.0/24\ndefault: block")
+        self.assertEqual(self.store.preview(**args)["match"], 1)
+        args["address"] = "203.0.113.42"
+        self.assertEqual(self.store.preview(**args)["target"], "block")
+        with self.assertRaises(ValueError):
+            parse_rules("default: a\ndefault: tunnel")
+        row = {"rule": {"comment": "portal-hit:2", "expr": [{"counter": {"packets": 3, "bytes": 200}}]}}
+        with patch.object(ClientNftables, "_document", return_value=[row, row, {"rule": {}}]):
+            self.assertEqual(ClientNftables().counters(), {"2": {"packets": 6, "bytes": 400}})
+
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -104,7 +154,7 @@ class RelayControlTests(TestCase):
         probe.assert_not_called()
         compiled = nft.apply_compiled.call_args.args[0]
         self.assertIn("iifname", " ".join(compiled.commands))
-        self.assertIn("daddr @ip_0_4 drop", " ".join(compiled.commands))
+        self.assertIn("daddr @ip_0_4 counter drop", " ".join(compiled.commands))
         self.assertNotIn("0x51000000", " ".join(compiled.commands))
         boot_guard("wireguard", store=self.store, current_boot=lambda: runtime.boot)
 

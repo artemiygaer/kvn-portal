@@ -22,6 +22,7 @@ class DNSBook:
         if any(tag not in geosite for _, rule in self.rules for tag in rule.geosite):
             raise GeoDataError("Нет данных для правила GeoSite")
         self.geosite, self.publish, self.clock = geosite, publish, clock
+        self.suffixes = {index: frozenset(rule.suffixes) for index, rule in self.rules}
         self.learned = {}
         self.lock = Lock()
 
@@ -31,8 +32,10 @@ class DNSBook:
         host = domain(queried)
         ips = tuple(ip_address(item) for item in addresses)
         ttl = max(1, min(ttl, MAX_TTL))
+        parts = host.split(".")
+        suffixes = {".".join(parts[i:]) for i in range(len(parts))}
         matches = [index for index, rule in self.rules
-                   if (any(host == suffix or host.endswith("." + suffix) for suffix in rule.suffixes)
+                   if (not self.suffixes[index].isdisjoint(suffixes)
                        or any(self.geosite[tag].matches(host) for tag in rule.geosite))]
         if not matches or not ips:
             return ttl

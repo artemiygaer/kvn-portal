@@ -15,7 +15,7 @@ from v5.core.packages.manifest import canonical_json
 from v5.packaging.build_module import build
 
 BASE = "/var/tmp/kvn-v5-phase6"
-DIGEST = "db94b52238af7311f30044a1ef64e77b0edf285a302c276a7f4d7b368e6a17ab"
+DIGEST = "060c31d49ff5ab497a7c38021326afb63f7fc2754d3e9c4564cd4155c500ef48"
 FIXTURES = Path(__file__).with_name("fixtures")
 
 
@@ -44,7 +44,7 @@ def stage_packages(lab, image):
         pin.write_bytes(canonical_json({"public_der": publisher.public_der.hex(), "sha256": publisher.fingerprint}))
         lab.upload(pin, f"{BASE}/publisher.json")
         now = datetime.now(timezone.utc)
-        for version, offline in (("26.10.31", True), ("26.10.32", False)):
+        for version, offline in (("26.12.22", True), ("26.12.23", False)):
             name = f"kvn-module-xray-{version}.tar.gz"
             package = root / name
             sha = build(package, key, module_id="xray", version=version, image_digest=DIGEST,

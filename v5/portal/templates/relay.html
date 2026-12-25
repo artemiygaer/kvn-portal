@@ -34,6 +34,17 @@
   <p><a class="button secondary" href="{{ url_for('relay_data_page') }}">Геобазы и закрытый DNS</a></p>
 </section>
 {% if tab != 'tunnels' %}
+{% if observation and observation.counters %}
+<section class="panel"><h2>Срабатывания правил</h2>
+  <p>С последнего применения набора · {{ when(observation.checked) }}. Учитываются пакеты, а не соединения.</p>
+  <table><thead><tr><th>Правило</th><th>Пакеты</th><th>Трафик</th></tr></thead><tbody>
+  {% for key, count in observation.counters.items() %}
+    <tr><th scope="row">{{ "Без совпадения" if key == "default" else "№ " ~ key }}</th>
+      <td>{{ count.packets }}</td><td>{{ size(count.bytes) }}</td></tr>
+  {% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
 <section class="panel"><h2>Политика клиентов</h2>
   <p><a class="button secondary" href="{{ url_for('relay_sources_page') }}">Клиентские входы и SSH-пользователи</a></p>
   <form method="post" action="{{ url_for('relay_save') }}">

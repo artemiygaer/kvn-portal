@@ -100,8 +100,8 @@ def xray(uri, ca, directory, *, allowed, diagnose=False):
     write_private(path, canonical_json({
         "log": {"access": "none", "loglevel": "debug" if diagnose else "warning"},
         "inbounds": [{"listen": "127.0.0.1", "port": port, "protocol": "http"}],
-        "outbounds": [{"protocol": "vless", "settings": {"vnext": [{"address": ADDRESS,
-            "port": profile.port, "users": [{"id": identifier, "encryption": "none"}]}]},
+        "outbounds": [{"protocol": "vless", "settings": {"address": ADDRESS,
+            "port": profile.port, "id": identifier, "encryption": "none"},
             "streamSettings": {"network": "raw", "security": "tls", "tlsSettings": {
                 "serverName": SITE, "disableSystemRoot": True, "certificates": [{"certificateFile": str(ca)}]}}}],
     }))

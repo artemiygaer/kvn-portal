@@ -177,7 +177,7 @@ def check_initial():
     tls = next(item for item in gateway.identities if item.name == SITE)
     bootstrap = GATEWAY_ROOT / "bootstrap.crt"
     with isolated_network():
-        with (BASE / "kvn-module-hysteria-2.13.0.tar.gz").open("rb") as stream:
+        with (BASE / "kvn-module-hysteria-2.14.1.tar.gz").open("rb") as stream:
             ticket = packages.prepare(stream).ticket
         packages.install(ticket)
         assert not packages.installed()[0]["enabled"] and not MODULE_ROOT.exists()
@@ -253,7 +253,7 @@ def check_initial():
 
 def check_disabled(adapter, lifecycle, settings):
     records = lifecycle.inventory.installed()
-    assert len(records) == 1 and records[0]["module"] == "hysteria" and records[0]["version"] == "2.13.0"
+    assert len(records) == 1 and records[0]["module"] == "hysteria" and records[0]["version"] == "2.14.1"
     active = bool(records[0]["enabled"])  # SQLite хранит флаг как INTEGER.
     assert not active and lifecycle.journal.read() is None
     assert not adapter.running() and inspect_container(adapter.docker) is None

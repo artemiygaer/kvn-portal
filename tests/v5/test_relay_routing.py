@@ -57,7 +57,7 @@ class PolicyTests(unittest.TestCase):
         connected = make({"g": True})
         self.assertIn('iifname { "wg0", "awg0" } jump select', connected)
         self.assertIn('meta skuid { 1001 } jump select', connected)
-        self.assertIn('ip6 daddr @dns_1_6 return', connected)
+        self.assertIn('ip6 daddr @dns_1_6 counter return comment "portal-hit:2"', connected)
         self.assertIn('oifname != @allowed_0 drop', connected)
         self.assertIn('oifname @allowed_0 ct mark set (ct mark & 0x00ffffff) | 0x51000000', connected)
         self.assertEqual(connected, make({}))

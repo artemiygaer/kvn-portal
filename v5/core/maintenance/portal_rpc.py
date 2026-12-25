@@ -49,6 +49,8 @@ _METHODS["core.module_catalog"] = frozenset()
 _METHODS.update({"core.relay_status": frozenset(),
                  "core.relay_choices": frozenset(),
                  "core.relay_dns": frozenset({"form"}),
+                 "core.relay_list": frozenset({"name", "source", "url", "size"}),
+                 "core.relay_auto": frozenset({"enabled"}),
                  "core.relay_geo": frozenset({"kind", "version", "digest", "size", "source"}),
                  "core.relay_sources": frozenset({"interfaces", "xray", "ssh", "revision"}),
                  "core.relay_preview": frozenset({"address", "name", "revision"}),
@@ -88,7 +90,7 @@ def _relay_manage(operation, params, stream):
                "NoNewPrivileges=yes", "PrivateTmp=yes",
                "ProtectKernelModules=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes",
                "MemoryMax=180M", "TasksMax=5", "CapabilityBoundingSet=",
-               "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" if params.get("source") == "loyalsoldier"
+               "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" if params.get("source") in ("loyalsoldier", "url")
                else "PrivateNetwork=yes")
     command = ("/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--unit=portal-relay-data-save",
                "--working-directory=/usr/local/lib/kvn-v5", *(part for item in options for part in ("-p", item)),
@@ -103,7 +105,7 @@ def _relay_manage(operation, params, stream):
                     raise ValueError
                 staging.write(data)
                 remaining -= len(data)
-            if operation == "geo" and stream.read(1):
+            if operation in ("geo", "list") and stream.read(1):
                 raise ValueError
             staging.seek(0)
             result = subprocess.run(command, stdin=staging, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -279,7 +281,7 @@ class PortalUpdateApplication:
                 or request["params"].keys() != _METHODS[request["method"]]):
             raise UpdateStoreError("invalid_request")
         method, params = request["method"], request["params"]
-        if method not in ("core.upload", "core.relay_geo") and stream.read(1):
+        if method not in ("core.upload", "core.relay_geo", "core.relay_list") and stream.read(1):
             raise UpdateStoreError("invalid_request")
         if method == "core.auth_log":
             from .auth_log import recent
@@ -305,7 +307,16 @@ class PortalUpdateApplication:
             return {**system_updates.status(), "version": version, "portal_release": release_poll.snapshot(version)}
         if method == "core.relay_status":
             return RelayStore().status()
-        if method in ("core.relay_geo", "core.relay_dns"):
+        if method == "core.relay_auto":
+            from v5.core.network.relay_refresh import schedule
+            result = _relay_manage("auto", params, stream)
+            if params["enabled"] is True:
+                try:
+                    schedule(force=True)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise UpdateStoreError("relay_activation_pending") from exc
+            return result
+        if method in ("core.relay_geo", "core.relay_dns", "core.relay_list"):
             result = _relay_manage(method.removeprefix("core.relay_"), params, stream)
             if method == "core.relay_dns" and params["form"] is not None and result.get("saved") is True:
                 _start_relay_policy()

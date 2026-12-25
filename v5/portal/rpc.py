@@ -29,6 +29,9 @@ class HostClient:
     def relay_pair_status(self) -> dict:
         return self._request("relay.pair_status", {})
 
+    def relay_snapshot(self) -> dict:
+        return self._request("relay.snapshot", {}, timeout=5)
+
     def relay_history(self, peer, hours) -> dict:
         return self._request("relay.history", {"peer": peer, "hours": hours})
 
@@ -88,7 +91,7 @@ class HostClient:
                    else 256 * 1024 if method == "observe.live"
                    else 65536 if method in {"relay.history", "core.status", "core.auth_log", "core.guard_status"}
                    else 32768 if method in {"tls.status", "users.list", "users.config", "lifecycle.plan", "ssh.export",
-                                            "observe.ssh"} else 8192)
+                                            "observe.ssh", "core.relay_status", "relay.snapshot"} else 8192)
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(self.timeout if timeout is None else timeout)
@@ -190,6 +193,12 @@ class CoreUpdateClient(HostClient):
 
     def relay_geo(self, upload=None, **params) -> dict:
         return self._request("core.relay_geo", params, source=upload, timeout=108)
+
+    def relay_list(self, upload=None, **params) -> dict:
+        return self._request("core.relay_list", params, source=upload, timeout=108)
+
+    def relay_auto(self, enabled) -> dict:
+        return self._request("core.relay_auto", {"enabled": enabled}, timeout=30)
 
     def relay_dns(self, form) -> dict:
         return self._request("core.relay_dns", {"form": form}, timeout=108)

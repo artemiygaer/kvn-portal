@@ -101,6 +101,13 @@ class Runtime:
         now = time.monotonic()
         if fingerprint == self.last_snapshot and now < self.last_heartbeat + 30:
             return
+        if self.switcher is not None and error is None and hasattr(self.nft, "counters"):
+            try:
+                counters = self.nft.counters()
+                if isinstance(counters, dict):
+                    doc["counters"] = counters
+            except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+                _LOG.warning("Счётчики правил временно недоступны")
         write_private(self.store.root / "relay-observed.json", json.dumps(doc).encode("ascii"))
         self.last_snapshot, self.last_heartbeat = fingerprint, now
 
@@ -205,7 +212,7 @@ class Runtime:
         error = None
         try:
             effective, identities = self.sources.evaluate(state, self.enrolled)
-            if (self.revision != revision or effective != self.applied_sources
+            if (self.revision != revision or self.applied != policy or effective != self.applied_sources
                     or self.enrolled != self.applied_enrollment):
                 self.apply(state, policy, revision, effective, identities)
         except (OSError, ValueError, subprocess.SubprocessError):

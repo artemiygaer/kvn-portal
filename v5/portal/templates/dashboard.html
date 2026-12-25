@@ -36,13 +36,13 @@
     <p role="status" class="alert">{{ package_error }}</p>
     <a class="button secondary" href="{{ url_for('modules_page') }}">Проверить модули</a>
     {% elif not installed %}
-    <p>Модули не установлены. Панель работает без VPN. Установленный пакет остаётся выключенным до отдельного запуска.</p>
+    <p>Модули не установлены. Установленный пакет остаётся выключенным до отдельного запуска.</p>
     <div class="actions"><a class="button" href="{{ url_for('modules_page') }}#module-catalog">Открыть каталог</a><a class="button secondary" href="{{ url_for('modules_page') }}#module-upload">Загрузить архив</a></div>
     {% else %}
     <p>Модули и их настройки управляются отдельно от ядра.</p>
     <a class="button" href="{{ url_for('modules_page') }}">Управление модулями</a>
     {% endif %}
   </section>
-  <section class="panel"><h2>Пользователи VPN</h2><p>Карточки, конфиги и перенос зашифрованных архивов.</p><a class="button secondary" href="{{ url_for('vpn_users.index') }}">Карточки и доступы</a></section>
+  <section class="panel"><h2>Пользователи модулей</h2><p>Карточки, конфиги и перенос зашифрованных архивов.</p><a class="button secondary" href="{{ url_for('vpn_users.index') }}">Карточки и доступы</a></section>
 </div>
 {% endblock %}

@@ -16,8 +16,8 @@ from v5.core.packages.manifest import canonical_json
 from v5.packaging.build_module import build
 
 BASE = "/var/tmp/kvn-v5-phase8"
-VERSION = "2.13.0"
-DIGEST = "5ed85e7f01de4ea6b8ce66ed6e69527e59c29784138f3f9d933d81024fc5c69f"
+VERSION = "2.14.1"
+DIGEST = "5360cd6a75925c873a22e227bf8c84e7b58b488fa7ab2f168259338cdcd2f5bb"
 IMAGE = f"docker.io/tobyxdd/hysteria@sha256:{DIGEST}"
 FIXTURES = Path(__file__).with_name("fixtures")
 

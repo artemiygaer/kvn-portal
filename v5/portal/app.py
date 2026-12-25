@@ -21,6 +21,7 @@ from v5.core.migration import MAX_MIGRATION_FORM
 from v5.core.maintenance import UPDATE_SOCKET
 from v5.core.maintenance.core_bundle import MAX_BUNDLE
 from v5.core.network.geodata import MAX_DATA as MAX_RELAY_DATA
+from v5.core.network.relay_lists import LIMIT as MAX_RELAY_LIST
 from v5.core.maintenance.ssh_accounts import MAX_TRANSFER as MAX_SSH_TRANSFER
 from v5.core.packages import PACKAGE_SOCKET
 from v5.core.packages.manifest import MAX_PACKAGE
@@ -167,6 +168,8 @@ class PortalRequest(Request):
     @property
     def max_content_length(self):
         if self.path == "/network/relay/data/geo":
+            if self.args.get("action") == "list":
+                return MAX_RELAY_LIST + 16 * 1024
             return MAX_RELAY_DATA + 128 * 1024
         if self.path in ("/network/relay", "/network/relay/preview"):
             return 12 * 1024
@@ -748,6 +751,7 @@ def create_app(config=None, *, client=None, login_budget=None, package_client=No
     register_core_update(app, core_updates, csrf_token, require_csrf, PORTAL_CSP)
     register_system_updates(app, core_updates, csrf_token, require_csrf, verify_ssh_admin)
     register_relay(app, core_updates, csrf_token, require_csrf, verify_ssh_admin, pairing_client=backend,
+                   read_status=getattr(backend, "relay_snapshot", None) if core_update_client is None else None,
                    wizard_csp=f"{PORTAL_CSP}; script-src '{NAV_INTEGRITY}' '{RELAY_INTEGRITY}'",
                    wizard_integrity=RELAY_INTEGRITY, rules_integrity=RULES_INTEGRITY,
                    rules_csp=f"{PORTAL_CSP}; script-src '{NAV_INTEGRITY}' '{RULES_INTEGRITY}'")

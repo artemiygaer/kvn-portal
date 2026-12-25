@@ -10,9 +10,10 @@ from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from v5.core.network.geodata import GeoDataError, load_ips, load_sites
+from v5.core.network.geodata import GeoDataError, load_ips, load_sites, match_ips
+from v5.core.network import relay_lists, relay_refresh
 from v5.core.network.relay_control import RelayStore, enrollment
 from v5.core.network.relay_geodata import download, publish
 from v5.core.network.relay_dns import DNSBook, ManagedDNS, serve_dns
@@ -34,6 +35,58 @@ def dat(tag, *rows):
 
 
 class GeoDataTests(unittest.TestCase):
+    def test_preview_streams_ip_ranges_without_skipping_invalid_tail(self):
+        first = field(1, ip_address("192.0.2.0").packed) + field(2, 24)
+        last = field(1, ip_address("2001:db8::1").packed) + bytes([16, 128, 1])
+        raw = dat("RU", first, last)
+        args = raw, frozenset({"ru"}), sha256(raw).hexdigest()
+        for value, expected in (("192.0.2.255", True), ("192.0.3.0", False), ("2001:db8::1", True),
+                                ("2001:db8::2", False), ("::ffff:192.0.2.1", False)):
+            self.assertEqual(match_ips(*args, ip_address(value)), {"ru": expected})
+        for bad in (first[:-1] + bytes([33]), field(1, ip_address("192.0.2.1").packed) + field(2, 24)):
+            broken = dat("RU", first, bad)
+            for fn, extra in ((load_ips, ()), (match_ips, (ip_address("192.0.2.1"),))):
+                with self.assertRaises(GeoDataError):
+                    fn(broken, frozenset({"ru"}), sha256(broken).hexdigest(), *extra)
+
+    def test_auto_refresh_changes_both_or_neither(self):
+        ip = dat("RU", field(1, ip_address("192.0.2.0").packed) + field(2, 24))
+        site = dat("CATEGORY-RU", field(1, 2) + field(2, b"example.ru"))
+        with TemporaryDirectory() as work:
+            path = Path(work)
+            store = RelayStore(path, path / "enrollment.json")
+            relay_refresh.configure(store, True)
+            for content, expected in ((b"bad", False), (site, True)):
+                net = Mock()
+                assets = [{"name": k + ".dat", "digest": "sha256:" + sha256(v).hexdigest(), "state": "uploaded"}
+                          for k, v in (("geoip", ip), ("geosite", site))]
+                doc = {"draft": False, "prerelease": False, "tag_name": "20261222", "assets": assets}
+                net._open.side_effect = [BytesIO(json.dumps(doc).encode()), BytesIO(ip), BytesIO(content)]
+                self.assertEqual(relay_refresh.refresh(store, net), expected)
+                self.assertEqual(len(store.status()["geo"]), 2 if expected else 0)
+            relay_refresh.configure(store, False)
+            self.assertTrue(relay_refresh.refresh(store, net))
+
+    def test_lists_validate_public_https_and_lock_used_name(self):
+        for url in ("http://example.org", "https://a:b@example.org", "https://example.org:9000"):
+            with self.assertRaises(ValueError):
+                relay_lists.fetch(url)
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]):
+            with self.assertRaises(ValueError):
+                relay_lists.fetch("https://example.org")
+        with TemporaryDirectory() as work:
+            store = RelayStore(Path(work), Path(work) / "enrollment.json")
+            relay_lists.change(store, "work", "192.0.2.0/24\nпример.рф # домен".encode())
+            store.save(rules="a:list:work\ndefault: block", priority="", enabled=False,
+                       revision=store.status()["revision"])
+            for address, name in (("192.0.2.8", ""), ("", "тест.пример.рф")):
+                row = store.preview(address=address, name=name, revision=store.status()["revision"])
+                self.assertEqual((row["match"], row["target"]), (1, "direct"))
+            with self.assertRaises(ValueError):
+                relay_lists.change(store, "work", None)
+            with self.assertRaises(FileExistsError):
+                relay_lists.change(store, "work", b"example.org")
+
     def test_publish_data_on_single_node(self):
         with TemporaryDirectory() as work:
             path = Path(work)

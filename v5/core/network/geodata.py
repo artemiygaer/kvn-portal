@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from hashlib import sha256
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_address
 import re
 
 from .relay_policy import domain
@@ -142,23 +142,45 @@ def load_sites(data: bytes, tags: frozenset[str], digest: str) -> dict[str, Doma
     return selected
 
 
-def load_ips(data: bytes, tags: frozenset[str], digest: str) -> dict[str, tuple[str, ...]]:
-    selected = {}
-    for code, entry in _selected(data, tags, digest):
-        ranges = []
-        for key, item in _fields(entry):
-            if key == 3 and item != 0:
-                raise GeoDataError("Инверсные категории GeoIP не поддерживаются")
-            if key != 2:
-                continue
-            if len(ranges) >= 100_000 or not isinstance(item, memoryview):
-                raise GeoDataError("Слишком большая категория GeoIP")
+def _ranges(entry):
+    count = 0
+    for key, item in _fields(entry):
+        if key == 3 and item != 0:
+            raise GeoDataError("Инверсные категории GeoIP не поддерживаются")
+        if key != 2:
+            continue
+        count += 1
+        if count > 100_000 or not isinstance(item, memoryview):
+            raise GeoDataError("Слишком большая категория GeoIP")
+        # Обычный CIDR в protobuf: bytes ip (4/16 байт), затем однобайтный префикс.
+        if len(item) in (8, 20) and item[0] == 10 and item[1] == len(item) - 4 and item[-2] == 16 and item[-1] < 128:
+            address, prefix = item[2:-2], item[-1]
+        else:
             fields = dict(_fields(item))
             address, prefix = fields.get(1), fields.get(2, 0)
             if not isinstance(address, memoryview) or len(address) not in (4, 16) or type(prefix) is not int:
                 raise GeoDataError("Некорректный адрес GeoIP")
-            ranges.append(str(ip_network((ip_address(address.tobytes()), prefix), strict=True)))
-        if not ranges:
-            raise GeoDataError("Категория GeoIP пуста")
-        selected[code] = tuple(ranges)
+        shift = len(address) * 8 - prefix
+        if shift < 0 or int.from_bytes(address, "big") & ((1 << shift) - 1):
+            raise GeoDataError("Некорректная сеть GeoIP")
+        yield address, prefix
+    if not count:
+        raise GeoDataError("Категория GeoIP пуста")
+
+
+def load_ips(data: bytes, tags: frozenset[str], digest: str) -> dict[str, tuple[str, ...]]:
+    return {code: tuple(f"{ip_address(raw.tobytes())}/{prefix}" for raw, prefix in _ranges(entry))
+            for code, entry in _selected(data, tags, digest)}
+
+
+def match_ips(data, tags, digest, address):
+    """Проверить один IP без построения всех строк CIDR. Проверяем и хвост после совпадения."""
+    expected, width = int(address), len(address.packed)
+    selected = {}
+    for code, entry in _selected(data, tags, digest):
+        matched = False
+        for raw, prefix in _ranges(entry):
+            if not matched and len(raw) == width:
+                matched = (int.from_bytes(raw, "big") ^ expected) >> (8 * width - prefix) == 0
+        selected[code] = matched
     return selected

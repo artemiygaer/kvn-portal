@@ -1,8 +1,17 @@
 <div class="relay-editor" data-rule-editor data-ru="{{ ru_rule }}" data-tunnel="{{ 'yes' if relay.enrolled else 'no' }}">
   <h3>Правила по порядку</h3>
   <p id="relay-rules-help">Первое совпадение определяет выход. В одной карточке достаточно любого условия: например <code>geoip:ru</code>, <code>geosite:category-ru</code>, <code>domain:рф</code> или <code>ip:192.0.2.0/24</code>.</p>
+  <p><a href="{{ url_for('relay_data_page') }}#lists">Импорт списков</a>{% for name in relay.lists %} · <code>list:{{ name }}</code>{% endfor %}</p>
   <div data-rule-cards hidden>
     <ol class="relay-rule-list" data-rule-list></ol>
+    <label>Если ни одно правило не подошло
+      <select data-rule-fallback>
+        <option value="">Автоматически (зависит от списка выходов)</option>
+        <option value="a">Напрямую через этот сервер</option>
+        <option value="block">Заблокировать</option>
+        {% if relay.enrolled %}<option value="tunnel">В туннель</option>{% endif %}
+      </select>
+    </label>
     <div class="relay-wizard-actions">
       <button class="secondary" type="button" data-add-rule>Добавить правило</button>
       <button class="secondary" type="button" data-ru-rule>Добавить пресет RU</button>
@@ -14,8 +23,7 @@
     <label>Правила <textarea name="rules" rows="6" maxlength="2300" spellcheck="false" aria-describedby="relay-rules-help">{{ relay.settings.rules }}</textarea></label>
     <p>Формат: <code>a: domain:ru</code>, <code>block: domain:example.org</code>{% if relay.enrolled %}, <code>tunnel: ip:192.0.2.0/24</code>{% endif %}. <code>!</code> перед действием отключает строку.</p>
   </details>
-  {% if local %}<p><strong>Без совпадения — напрямую через этот сервер.</strong></p>
-  {% else %}<p><strong>Без совпадения — в туннель.</strong> Если все выходы недоступны, блокируется только назначенный в туннель трафик.</p>{% endif %}
+  <p>Автоматический режим: {% if local %}Без совпадения — напрямую через этот сервер.{% else %}Без совпадения — в туннель.{% endif %} В тексте можно указать <code>default: block</code> или <code>default: a</code>. Если все выходы недоступны, блокируется только назначенный в туннель трафик.</p>
   <p>Доменные правила видят ответы управляемого DNS. Внешний зашифрованный DNS и общий IP нескольких доменов ограничивают точность.</p>
   <template data-rule-template>
     <li class="panel">

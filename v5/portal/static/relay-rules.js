@@ -10,6 +10,7 @@
   const status = editor.querySelector("[data-rule-status]");
   const add = editor.querySelector("[data-add-rule]");
   const preset = editor.querySelector("[data-ru-rule]");
+  const fallback = editor.querySelector("[data-rule-fallback]");
   const tunnel = editor.dataset.tunnel === "yes";
   const pattern = /^(!?)(a|tunnel|block):\s*(.*)$/u;
   let notes = [];
@@ -30,6 +31,7 @@
       const text = by(row, "values").value.trim().replace(/\s+/gu, " ");
       return active + by(row, "action").value + ": " + text;
     })].join("\n");
+    if (fallback.value) source.value += (source.value ? "\n" : "") + "default: " + fallback.value;
   }
   function makeRule(match) {
     const row = template.content.firstElementChild.cloneNode(true);
@@ -41,13 +43,17 @@
   }
   function rebuild() {
     const lines = source.value.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
-    const next = lines.filter(line => !line.startsWith("#")).map(line => line.match(pattern));
-    if (next.length > 32 || next.some(item => !item || (!tunnel && item[2] === "tunnel"))) {
+    const defaults = lines.filter(line => line.startsWith("default:"));
+    const target = defaults[0]?.slice(8).trim() || "";
+    const next = lines.filter(line => !line.startsWith("#") && !defaults.includes(line)).map(line => line.match(pattern));
+    if (defaults.length > 1 || (defaults.length && !(["a", "block"].includes(target) || (tunnel && target === "tunnel")))
+        || next.length > 32 || next.some(item => !item || (!tunnel && item[2] === "tunnel"))) {
       raw.open = true;
       cards.hidden = true;
       return false;
     }
     notes = lines.filter(line => line.startsWith("#"));
+    fallback.value = target;
     list.replaceChildren();
     next.forEach(makeRule);
     update();
@@ -65,6 +71,7 @@
   add.addEventListener("click", () => addRule(["", "", tunnel ? "tunnel" : "a", ""]));
   preset.addEventListener("click", () => addRule(editor.dataset.ru.match(pattern)));
   list.addEventListener("input", serialize);
+  fallback.addEventListener("change", serialize);
   list.addEventListener("click", event => {
     const button = event.target.closest("button");
     const row = button && button.closest("li");

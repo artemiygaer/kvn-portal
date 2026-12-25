@@ -159,7 +159,7 @@ def install_dependencies(*, with_acme=False, docker=None):
         runtime = () if Path("/usr/bin/docker").is_file() else ("docker.io",)
         if runtime and Path("/etc/debian_version").read_text().startswith("13"):
             runtime += ("docker-cli",)
-    required = runtime + ("openssl", "ca-certificates", "gpg", "gpg-agent") + (
+    required = runtime + ("openssl", "ca-certificates", "gpg", "gpg-agent", "python3-dnspython", "python3-regex") + (
         ("python3-venv",) if with_acme else ())
     for package in required:
         result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}", package],

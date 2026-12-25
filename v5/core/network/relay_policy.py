@@ -45,9 +45,9 @@ class Rule:
     def __post_init__(self) -> None:
         if not isinstance(self.target, str) or not _ID.fullmatch(self.target) or type(self.enabled) is not bool:
             raise ValueError("Некорректный маршрут правила")
-        if (not isinstance(self.cidrs, tuple) or len(self.cidrs) > 256
+        if (not isinstance(self.cidrs, tuple) or len(self.cidrs) > 4096
                 or any(not isinstance(item, str) or "%" in item for item in self.cidrs)
-                or not isinstance(self.suffixes, tuple) or len(self.suffixes) > 128):
+                or not isinstance(self.suffixes, tuple) or len(self.suffixes) > 4096):
             raise ValueError("Некорректный список адресов или доменов")
         ranges = tuple(str(ip_network(item, strict=True)) for item in self.cidrs)
         names = tuple(domain(item) for item in self.suffixes)

@@ -27,6 +27,23 @@ class ClientNftables(Nftables):
     def update_egress(self, commands: bytes) -> None:
         self._call("-f", "-", data=commands)
 
+    def counters(self):
+        """Читаем только цепочку выбора, без содержимого больших наборов IP."""
+        totals = {}
+        for item in self._document("list", "chain", "inet", self.table, "select"):
+            rule = item.get("rule", {})
+            match = re.fullmatch(r"portal-hit:(default|[1-9][0-9]{0,2})", str(rule.get("comment")))
+            if not match:
+                continue
+            for expr in rule.get("expr", ()):
+                data = expr.get("counter")
+                if isinstance(data, dict) and all(type(data.get(k)) is int and data[k] >= 0
+                                                  for k in ("packets", "bytes")):
+                    row = totals.setdefault(match[1], {"packets": 0, "bytes": 0})
+                    for key in row:
+                        row[key] += data[key]
+        return totals
+
 
 def empty_policy() -> NftPlan:
     return NftPlan((), 0, table=TABLE, owner=_OWNER)
@@ -162,12 +179,14 @@ def compile_policy(policy: Policy, scope: ClientScope, routes: tuple[RouteTable,
                 for start in range(0, len(nets), 256):
                     elements = ", ".join(map(str, nets[start:start + 256]))
                     commands.append(f"add element {_PREFIX} {name} {{ {elements} }}")
-                rules.append(f"add rule {_PREFIX} select {family} daddr @{name} {action(rule.target)}")
+                rules.append(f'add rule {_PREFIX} select {family} daddr @{name} counter {action(rule.target)} '
+                             f'comment "portal-hit:{index + 1}"')
             if rule.suffixes or rule.geosite:
                 name = f"dns_{index}_{version}"
                 commands.append(f"add set {_PREFIX} {name} {{ type ipv{version}_addr; flags timeout; timeout 15m; size 8192; }}")
-                rules.append(f"add rule {_PREFIX} select {family} daddr @{name} {action(rule.target)}")
-    rules.append(f"add rule {_PREFIX} select {action(policy.default)}")
+                rules.append(f'add rule {_PREFIX} select {family} daddr @{name} counter {action(rule.target)} '
+                             f'comment "portal-hit:{index + 1}"')
+    rules.append(f'add rule {_PREFIX} select counter {action(policy.default)} comment "portal-hit:default"')
     for index, route in enumerate(routes):
         # Смена активного интерфейса не пересоздаёт DNS-наборы.
         name = f"allowed_{index}"

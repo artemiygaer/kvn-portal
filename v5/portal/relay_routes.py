@@ -7,6 +7,7 @@ from flask import abort, flash, make_response, redirect, render_template, reques
 
 from v5.core.network.relay_control import DEFAULT_RULES, parse_rules
 from v5.core.network.geodata import MAX_DATA
+from v5.core.network.relay_lists import LIMIT as LIST_LIMIT
 from v5.core.network.relay_history import PEER_FILTER, WINDOWS
 from v5.core.network.relay_pairing import NONCE, PEER_ID
 
@@ -51,7 +52,17 @@ def _duration(seconds):
 
 
 def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
-                   pairing_client, wizard_csp, wizard_integrity, rules_csp, rules_integrity):
+                   pairing_client, wizard_csp, wizard_integrity, rules_csp, rules_integrity, read_status=None):
+    def snapshot():
+        # Не запускать отдельный процесс обновления для каждого просмотра правил.
+        if read_status is not None:
+            try:
+                return read_status()
+            except AgentRejected as exc:
+                if exc.code != "invalid_request":
+                    raise
+        return client.relay_status()
+
     @app.get("/network/relay/pair")
     def relay_pair_page():
         if session.get("admin") is not True:
@@ -130,7 +141,7 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         try:
-            status = client.relay_status()
+            status = snapshot()
         except (AgentRejected, AgentUnavailable, AttributeError):
             status = None
         peer = request.args.get("peer", "")
@@ -190,7 +201,7 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         try:
-            relay = client.relay_status()
+            relay = snapshot()
             choices = client.relay_choices() if relay.get("settings") else {}
         except AgentUnavailable:
             relay, choices = None, {}
@@ -220,15 +231,19 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
         try:
-            relay = client.relay_status()
+            relay = snapshot()
         except AgentUnavailable:
             relay = None
-        return render_template("relay_data.html", relay=relay, csrf=csrf_token())
+        return render_template("relay_data.html", relay=relay, csrf=csrf_token(), when=_when)
 
-    @app.post("/network/relay/data/<any(geo,dns):action>")
-    def relay_data_save(action):
+    @app.post("/network/relay/data/<any(geo,dns):channel>")
+    def relay_data_save(channel):
         if session.get("admin") is not True:
             return redirect(url_for("login"), code=303)
+        # Уже установленный шлюз разрешает большие загрузки только по пути geo.
+        action = request.args.get("action", channel)
+        if action != channel and not (channel == "geo" and action in ("list", "auto")):
+            abort(400)
         require_csrf()
         if request.form.get("confirm") != "yes":
             abort(400)
@@ -236,7 +251,29 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             flash("Пароль администратора не принят.", "error")
             return redirect(url_for("relay_data_page"), code=303)
         try:
-            if action == "geo":
+            if action == "auto":
+                client.relay_auto(request.form.get("enabled") == "yes")
+                flash("Настройка автообновления сохранена. Результат проверки появится после обновления страницы.")
+            elif action == "list":
+                name = request.form.get("name", "").strip()
+                file = request.files.get("list_file")
+                url = request.form.get("url", "").strip()
+                if request.form.get("delete") == "yes":
+                    client.relay_list(name=name, source="delete", url="", size=0)
+                    flash("Список удалён.")
+                elif bool(file) == bool(url):
+                    raise ValueError
+                elif file:
+                    size = file.stream.seek(0, os.SEEK_END)
+                    file.stream.seek(0)
+                    if not 0 < size <= LIST_LIMIT:
+                        abort(413)
+                    client.relay_list(file.stream, name=name, source="upload", url="", size=size)
+                    flash("Список добавлен. Укажите list:" + name + " в условиях правила.")
+                else:
+                    client.relay_list(name=name, source="url", url=url, size=0)
+                    flash("Список добавлен. Укажите list:" + name + " в условиях правила.")
+            elif action == "geo":
                 source, file = request.form.get("source"), request.files.get("base")
                 if source == "upload" and file:
                     size = file.stream.seek(0, os.SEEK_END)
@@ -262,7 +299,9 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
                 client.relay_dns(settings)
                 flash("Настройки DNS сохранены. Обновите сводку, чтобы подтвердить применение.")
         except (AgentRejected, ValueError):
-            flash("Изменение отклонено: проверьте параметры, SHA-256, категории и требования действующих правил.", "error")
+            flash("Список не изменён. Проверьте имя, файл или публичный HTTPS-адрес. Имя должно быть новым; "
+                  "для удаления сначала уберите ссылки из правил." if action == "list" else
+                  "Изменение отклонено: проверьте параметры, SHA-256, категории и требования действующих правил.", "error")
         except AgentUnavailable:
             flash("Служба не подтвердила результат. Проверьте состояние перед повтором.", "error")
         return redirect(url_for("relay_data_page"), code=303)
@@ -279,7 +318,8 @@ def register_relay(app, client, csrf_token, require_csrf, verify_admin, *,
             return redirect(url_for("relay_page"), code=303)
         rules = request.form.get("rules", "")
         try:
-            parse_rules(rules)
+            if "list:" not in rules:
+                parse_rules(rules)
             client.relay_save(rules=rules, priority=request.form.get("priority", ""),
                               enabled=request.form.get("enabled") == "yes", revision=request.form.get("revision", ""))
             flash("Настройки сохранены. Дождитесь подтверждения от службы маршрутизации.")

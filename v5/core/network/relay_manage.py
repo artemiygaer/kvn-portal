@@ -12,6 +12,7 @@ from .geodata import MAX_DATA
 from .relay_control import RelayStore, enrollment, enrollment_document, enrollment_lock, local_enrollment
 from .relay_dns import dns_available
 from .relay_geodata import download, publish
+from . import relay_lists
 
 MAX_HEADER = 8192
 _LAN = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
@@ -70,6 +71,23 @@ def main():
         op = job.pop("operation")
         if op == "dns" and job.keys() == {"form"} and not stream.read(1):
             result = save_dns(job["form"])
+        elif op == "auto" and job.keys() == {"enabled"} and not stream.read(1):
+            from .relay_refresh import configure
+            result = configure(RelayStore(), job["enabled"])
+        elif op == "list" and job.keys() == {"name", "source", "url", "size"}:
+            size = job["size"]
+            if type(size) is not int or not 0 <= size <= relay_lists.LIMIT:
+                raise ValueError
+            body = stream.read(size + 1)
+            if len(body) != size:
+                raise ValueError
+            if job["source"] == "url" and not size:
+                body = relay_lists.fetch(job["url"])
+            elif job["source"] == "delete" and not size:
+                body = None
+            elif job["source"] != "upload" or not size:
+                raise ValueError
+            result = relay_lists.change(RelayStore(), job["name"], body)
         elif op == "geo" and job.keys() == {"kind", "version", "digest", "size", "source"}:
             size, source = job.pop("size"), job.pop("source")
             if source == "upload" and type(size) is int and 0 < size <= MAX_DATA:

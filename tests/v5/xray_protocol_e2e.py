@@ -21,7 +21,7 @@ from v5.modules.xray.credentials import Account, load_reality
 from v5.modules.xray.profiles import Exposure, Kind, Profile, Profiles, Reality
 
 IMAGE = ("ghcr.io/xtls/xray-core@sha256:"
-         "db94b52238af7311f30044a1ef64e77b0edf285a302c276a7f4d7b368e6a17ab")
+         "060c31d49ff5ab497a7c38021326afb63f7fc2754d3e9c4564cd4155c500ef48")
 MOUNT = "/etc/kvn-xray"
 ORIGIN = "origin.kvn.test"
 SITE = "portal.kvn.test"

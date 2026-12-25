@@ -56,7 +56,7 @@ def prepare_scope(store, *, run=command, nft=None):
                 if effective.xray:
                     verify_xray_source(run)
                 _, policy = settings(candidate["rules"], candidate["priority"], True, enrolled,
-                                     clients=candidate["clients"], local=candidate.get("local", False))
+                                     clients=candidate["clients"], local=candidate.get("local", False), config=store.config)
                 ips = store.data(enrolled, policy, "geoip", load_ips)
                 sites = store.data(enrolled, policy, "geosite", load_sites)
                 if (sites or any(rule.enabled and rule.suffixes for rule in policy.rules)) and enrolled.dns is None:

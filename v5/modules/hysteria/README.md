@@ -8,10 +8,10 @@ UDP-порт (по умолчанию 443), не меняя TCP/443 и TCP/8443.
 также зависит от правил облачного firewall. IPv6, port hopping, встроенный
 speed test и HTTP API статистики не включаются.
 
-- Проверенный [Hysteria2 v2.13.0](https://github.com/HyNetworks/hysteria/releases/tag/app/v2.13.0),
+- Проверенный [Hysteria2 v2.14.1](https://github.com/HyNetworks/hysteria/releases/tag/app/v2.14.1),
   образ `docker.io/tobyxdd/hysteria` по digest для своей архитектуры:
-  amd64 `sha256:5ed85e7f01de4ea6b8ce66ed6e69527e59c29784138f3f9d933d81024fc5c69f`,
-  arm64 `sha256:6722e2a6c46d2b6e041af86b2ac8ceaf57c672ca55738a37bea1af6e56cfb364`.
+  amd64 `sha256:5360cd6a75925c873a22e227bf8c84e7b58b488fa7ab2f168259338cdcd2f5bb`,
+  arm64 `sha256:881ab5a5e012685b7420881f3523887b5b925ce95b0ce07576f0fc5a6297dbc6`.
 - Создайте и изменяйте настройки на странице модуля при выключенном сервисе.
   Выберите зарегистрированное имя или IP, UDP-порт и при необходимости
   Salamander; секрет создаётся на сервере и не показывается в панели.

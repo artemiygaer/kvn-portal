@@ -13,8 +13,40 @@
 <p class="{{ 'alert' if category == 'error' else 'badge' }}" role="status">{{ message }}</p>
 {% endfor %}
 {% if relay and relay.settings %}
+<section class="panel" id="lists">
+  <h2>Списки адресов</h2>
+  <p>Одна строка — один IP, CIDR или домен с поддоменами. Комментарии начинайте с #.
+    До 16 списков, 128 КиБ на файл, суммарно до 4096 условий в правилах.</p>
+  {% for name in relay.lists %}
+    <details><summary><code>list:{{ name }}</code></summary>
+      <form method="post" action="{{ url_for('relay_data_save', channel='geo', action='list') }}">
+        <input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="delete" value="yes">
+        {{ confirm(csrf) }}<button>Удалить неиспользуемый список</button>
+      </form>
+    </details>
+  {% else %}<p>Списков пока нет. После импорта добавьте, например, <code>list:work</code> в правило.</p>{% endfor %}
+  <details><summary>Импортировать список</summary>
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('relay_data_save', channel='geo', action='list') }}">
+      <label>Новое имя <input name="name" placeholder="work" pattern="[a-z][a-z0-9_\-]{0,31}" maxlength="32" required></label>
+      <label>Текстовый файл UTF-8 <input type="file" name="list_file"></label>
+      <label>Или прямая ссылка HTTPS <input type="url" name="url" maxlength="1024" placeholder="https://example.org/work.txt"></label>
+      <p>Только публичные адреса без перенаправлений. Ссылка не сохраняется.</p>
+      {{ confirm(csrf) }}<button>Импортировать</button>
+    </form>
+  </details>
+</section>
 <section class="panel">
   <h2>Геобазы</h2>
+  {% set auto = relay.auto_geo|default({}) %}
+  <p>Обновление пары с GitHub: <strong>{{ 'включено' if auto.enabled else 'выключено' }}</strong>
+  {% if auto.checked %} · {{ when(auto.checked) }} · {{ 'проверено' if auto.ok else 'ошибка, сохранены предыдущие базы' }}{% endif %}</p>
+  <details><summary>Автообновление GeoIP и GeoSite</summary>
+    <p>При включении и раз в сутки обе базы будут заменены выпуском Loyalsoldier после проверки хешей GitHub и категорий. Это затронет и вручную загруженные базы.</p>
+    <form method="post" action="{{ url_for('relay_data_save', channel='geo', action='auto') }}">
+      <label><input type="checkbox" name="enabled" value="yes" {% if auto.enabled %}checked{% endif %}> Обновлять автоматически</label>
+      {{ confirm(csrf) }}<button>Сохранить и проверить</button>
+    </form>
+  </details>
   {% for kind in ('geoip', 'geosite') %}
     {% set item = relay.geo_details.get(kind) %}
     <p><strong>{{ kind }}</strong>: {% if item %}{{ item.version }} · {{ {
@@ -22,7 +54,7 @@
     }.get(item.source|default('legacy')) }} · <code class="break-word">{{ item.sha256 }}</code>{% else %}не установлена{% endif %}</p>
   {% endfor %}
   <p>Допустим <code>.dat</code> до 32 МиБ. Контрольная сумма обязательна для обоих источников; возьмите её из доверенного канала. Для RU-пресета нужны категории <code>RU</code> и <code>category-ru</code>.</p>
-  <form method="post" enctype="multipart/form-data" action="{{ url_for('relay_data_save', action='geo') }}">
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('relay_data_save', channel='geo') }}">
     <label>База <select name="kind"><option value="geoip">GeoIP</option><option value="geosite">GeoSite</option></select></label>
     <label>Источник <select name="source"><option value="upload">Загрузить .dat</option><option value="loyalsoldier">Loyalsoldier на GitHub</option></select></label>
     <label>Файл для локальной загрузки <input type="file" name="base" accept=".dat"></label>
@@ -36,7 +68,12 @@
   <h2>Управляемый DNS</h2>
   {% if dns %}<p role="status">{{ 'Резолвер подтверждён' if relay.observed and relay.observed.dns and not relay.observed.error else 'Настройки записаны, состояние резолвера не подтверждено' }}.</p>{% endif %}
   <p>Укажите адрес внутри разрешённой приватной подсети, например адрес интерфейса WireGuard. Пропишите его в настройках DNS клиентов, которым нужны доменные правила. Внешние запросы не обслуживаются.</p>
-  <form method="post" action="{{ url_for('relay_data_save', action='dns') }}">
+  <details><summary>Зависимости на сервере</summary>
+    <p>Для DNS и шаблонов GeoSite на ранее настроенном сервере проверьте наличие пакетов. При необходимости выполните от root по SSH:</p>
+    <pre>apt-get update
+apt-get install --no-install-recommends python3-dnspython python3-regex</pre>
+  </details>
+  <form method="post" action="{{ url_for('relay_data_save', channel='dns') }}">
     <label>Адрес резолвера <input name="listen" value="{{ dns.get('listen', '') }}" maxlength="45" placeholder="10.88.0.1"></label>
     <label>Порт <input type="number" name="port" min="1" max="65535" value="{{ dns.get('port', 53) }}"></label>
     <label>Вышестоящий DNS, IP <input name="upstream" value="{{ dns.get('upstream', '') }}" maxlength="45"></label>
